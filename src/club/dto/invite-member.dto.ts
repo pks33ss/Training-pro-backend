@@ -10,6 +10,10 @@ import {
 import { RoleAssignmentDto } from './update-member-roles.dto'
 
 export class InviteMemberDto {
+@IsOptional()
+  @IsString()
+  userId?: string // 👈 AÑADIR ESTO
+
   @IsOptional()
   @IsEmail()
   email?: string
@@ -31,4 +35,6 @@ export class InviteMemberDto {
   @ValidateNested({ each: true })
   @Type(() => RoleAssignmentDto)
   roles: RoleAssignmentDto[]
+
+
 }

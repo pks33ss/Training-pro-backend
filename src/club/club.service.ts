@@ -1277,7 +1277,7 @@ async findClubPlayers(userId: string, clubId: string) {
   async createMemberWithRoles(
     actorId: string,
     clubId: string,
-    dto: { email?: string; name?: string; lastName?: string; phone?: string; roles: { name: string; scope: 'ALL' | 'TEAMS'; teamIds?: string[] }[] },
+    dto: { userId?: string; email?: string; name?: string; lastName?: string; phone?: string; roles: { name: string; scope: 'ALL' | 'TEAMS'; teamIds?: string[] }[] },
   ) {
     if (!(await isSuperAdmin(this.prisma, actorId))) {
       if (!(await isClubAdmin(this.prisma, actorId, clubId))) {
@@ -1301,9 +1301,14 @@ async findClubPlayers(userId: string, clubId: string) {
       throw new BadRequestException(`Roles no válidos: ${missing.join(', ')}`)
     }
 
-    let user = dto.email 
-      ? await this.prisma.user.findUnique({ where: { email: dto.email } })
-      : null
+    // 👇 NUEVA LÓGICA: Buscar por userId primero, luego por email
+    let user = null
+    if (dto.userId) {
+      user = await this.prisma.user.findUnique({ where: { id: dto.userId } })
+    }
+    if (!user && dto.email) {
+      user = await this.prisma.user.findUnique({ where: { email: dto.email } })
+    }
 
     if (!user) {
       const username = await generateUniqueUsername(
@@ -1323,11 +1328,27 @@ async findClubPlayers(userId: string, clubId: string) {
       })
     }
 
-    const existingMember = await this.prisma.clubMember.findUnique({
+        const existingMember = await this.prisma.clubMember.findUnique({
       where: { userId_clubId: { userId: user.id, clubId } },
     })
-    if (existingMember && existingMember.isActive) {
-      throw new BadRequestException('El usuario ya es miembro del club')
+    
+    // 👇 SI YA ES MIEMBRO, ACTUALIZAMOS SUS ROLES EN VEZ DE DAR ERROR
+    let clubMemberId: string
+    if (existingMember) {
+      if (existingMember.isActive) {
+        // Ya está activo, solo actualizamos roles (el bloque de abajo se encarga)
+        clubMemberId = existingMember.id
+      } else {
+        // Estaba inactivo, lo reactivamos
+        const updated = await this.prisma.clubMember.update({
+          where: { id: existingMember.id },
+          data: { isActive: true, joinedAt: new Date() },
+        })
+        clubMemberId = updated.id
+      }
+    } else {
+      // No existe, lo creamos (esto lo hará la transacción de abajo)
+      clubMemberId = ''
     }
 
     const legacyRoleName = cleanNames.includes('ADMIN_CLUB') ? 'ADMIN_CLUB'
@@ -1336,20 +1357,28 @@ async findClubPlayers(userId: string, clubId: string) {
       : cleanNames[0]
     const legacyRole = roles.find(r => r.name === legacyRoleName)!
 
-    const result = await this.prisma.$transaction(async (tx) => {
-      let clubMemberId: string
+      const result = await this.prisma.$transaction(async (tx) => {
+      let txClubMemberId: string
+      
       if (existingMember) {
+        // Si ya existe, actualizamos el rol legacy
         const updated = await tx.clubMember.update({
           where: { id: existingMember.id },
-          data: { isActive: true, roleId: legacyRole.id, joinedAt: new Date() },
+          data: { isActive: true, roleId: legacyRole.id },
         })
-        clubMemberId = updated.id
+        txClubMemberId = updated.id
       } else {
+        // Si no existe, lo creamos
         const created = await tx.clubMember.create({
           data: { userId: user!.id, clubId, roleId: legacyRole.id, isActive: true },
         })
-        clubMemberId = created.id
+        txClubMemberId = created.id
       }
+      
+      // Limpiamos los roles anteriores del club para este miembro
+      await tx.clubMemberRole.deleteMany({
+        where: { clubMemberId: txClubMemberId },
+      })
 
       for (const assignment of dto.roles) {
         const roleRef = roles.find(r => r.name === assignment.name)!
