@@ -14,6 +14,10 @@ import { CreateStatSessionDto } from './dto/create-stat-session.dto'
 import { UpdateStatSessionDto } from './dto/update-stat-session.dto'
 import { UpdateSessionPlayerStatsDto } from './dto/update-session-player-stats.dto'
 import { ListStatSessionsQueryDto } from './dto/list-stat-sessions-query.dto'
+import {
+  AddStatSessionOpponentPlayersDto,
+  UpdateStatSessionOpponentStatsDto,
+} from './dto/opponent-players.dto'
 
 const USER_SELECT = {
   id: true,
@@ -95,10 +99,11 @@ function validateShotBreakdown(args: {
   }
 }
 
+const MAX_OPPONENTS_PER_SESSION = 15
+
 @Injectable()
 export class StatSessionsService {
   constructor(private prisma: PrismaService) {}
-
 
   // ─────────────────────────────────────────────
   // LIST
@@ -119,11 +124,10 @@ export class StatSessionsService {
       where.OR = [{ match: { season: query.season } }]
     }
 
-    // 👇 NUEVO: modo "sesiones del agregado de entrenamientos"
+    // 👇 modo "sesiones del agregado de entrenamientos"
     if (query.trainingAggregatesOnly === 'true') {
       where.type = 'TRAINING'
       where.includeInTeamStats = true
-      
     }
 
     const sessions = await this.prisma.statSession.findMany({
@@ -189,38 +193,37 @@ export class StatSessionsService {
     return response
   }
 
-  // 👇 NUEVO: listado específico para el filtro del agregado de entrenamientos.
-async listTrainingAggregates(userId: string, teamId: string) {
-  if (!(await canViewTeam(this.prisma, userId, teamId))) {
-    throw new ForbiddenException('No tienes acceso a este equipo')
+  // 👇 listado específico para el filtro del agregado de entrenamientos.
+  async listTrainingAggregates(userId: string, teamId: string) {
+    if (!(await canViewTeam(this.prisma, userId, teamId))) {
+      throw new ForbiddenException('No tienes acceso a este equipo')
+    }
+
+    const sessions = await this.prisma.statSession.findMany({
+      where: {
+        teamId,
+        type: 'TRAINING',
+        includeInTeamStats: true,
+        // 👇 Ya NO exigimos closedAt.
+      },
+      orderBy: [{ statDate: 'desc' }, { createdAt: 'desc' }],
+      select: {
+        id: true,
+        label: true,
+        statDate: true,
+        closedAt: true, // 👈 Lo devolvemos para que el frontend pinte el chip de estado.
+        _count: { select: { playerStats: true } },
+      },
+    })
+
+    return sessions.map((s) => ({
+      id: s.id,
+      label: s.label,
+      statDate: s.statDate.toISOString(),
+      playerCount: s._count.playerStats,
+      closedAt: s.closedAt ? s.closedAt.toISOString() : null, // 👈 NUEVO
+    }))
   }
-
-  const sessions = await this.prisma.statSession.findMany({
-    where: {
-      teamId,
-      type: 'TRAINING',
-      includeInTeamStats: true,
-      // 👇 Ya NO exigimos closedAt.
-    },
-    orderBy: [{ statDate: 'desc' }, { createdAt: 'desc' }],
-    select: {
-      id: true,
-      label: true,
-      statDate: true,
-      closedAt: true, // 👈 Lo devolvemos para que el frontend pinte el chip de estado.
-      _count: { select: { playerStats: true } },
-    },
-  })
-
-  return sessions.map((s) => ({
-    id: s.id,
-    label: s.label,
-    statDate: s.statDate.toISOString(),
-    playerCount: s._count.playerStats,
-    closedAt: s.closedAt ? s.closedAt.toISOString() : null, // 👈 NUEVO
-  }))
-}
-
 
   // ─────────────────────────────────────────────
   // GET
@@ -230,12 +233,17 @@ async listTrainingAggregates(userId: string, teamId: string) {
     const session = await this.prisma.statSession.findUnique({
       where: { id: sessionId },
       include: {
-        match: true,
-        playerStats: {
-          include: { user: { select: USER_SELECT } },
-          orderBy: { user: { lastName: 'asc' } },
-        },
-      },
+  match: true,
+  playerStats: {
+    include: { user: { select: USER_SELECT } },
+    orderBy: { user: { lastName: 'asc' } },
+  },
+  // 👇 NUEVO: rivales de la sesión (con sus stats materializadas si existen)
+  opponentPlayers: {
+    include: { stats: true },
+    orderBy: { number: 'asc' },
+  },
+},
     })
     if (!session) throw new NotFoundException('Estadística no encontrada')
     if (!(await canViewTeam(this.prisma, userId, session.teamId))) {
@@ -337,7 +345,7 @@ async listTrainingAggregates(userId: string, teamId: string) {
     if (dto.opponentScore !== undefined)
       data.opponentScore = dto.opponentScore
 
-    // 👇 NUEVO: flag del agregado de entrenamientos
+    // 👇 flag del agregado de entrenamientos
     if (dto.includeInTeamStats !== undefined) {
       // Solo tiene sentido para sesiones TRAINING.
       if (dto.includeInTeamStats && session.type !== 'TRAINING') {
@@ -348,13 +356,13 @@ async listTrainingAggregates(userId: string, teamId: string) {
       data.includeInTeamStats = dto.includeInTeamStats
     }
 
-   // 👇 Gestionar cierre y reapertura
-if (dto.reopen === true && session.closedAt) {
-  data.closedAt = null
-} else if (dto.closedAt !== undefined) {
-  // Si envían una fecha (ISO string), la guardamos. Si envían null o string vacío, cerramos con la fecha actual.
-  data.closedAt = dto.closedAt ? new Date(dto.closedAt) : new Date()
-}
+    // 👇 Gestionar cierre y reapertura
+    if (dto.reopen === true && session.closedAt) {
+      data.closedAt = null
+    } else if (dto.closedAt !== undefined) {
+      // Si envían una fecha (ISO string), la guardamos. Si envían null o string vacío, cerramos con la fecha actual.
+      data.closedAt = dto.closedAt ? new Date(dto.closedAt) : new Date()
+    }
 
     await this.prisma.statSession.update({ where: { id: sessionId }, data })
 
@@ -378,7 +386,7 @@ if (dto.reopen === true && session.closedAt) {
   }
 
   // ─────────────────────────────────────────────
-  // PLAYERS
+  // PLAYERS (nuestros)
   // ─────────────────────────────────────────────
 
   async addPlayer(userId: string, sessionId: string, targetUserId: string) {
@@ -441,7 +449,7 @@ if (dto.reopen === true && session.closedAt) {
   }
 
   // ─────────────────────────────────────────────
-  // PLAYER STATS
+  // PLAYER STATS (nuestros)
   // ─────────────────────────────────────────────
 
   async updatePlayerStats(
@@ -565,6 +573,226 @@ if (dto.reopen === true && session.closedAt) {
   }
 
   // ─────────────────────────────────────────────
+  // OPPONENTS (rivales)
+  // ─────────────────────────────────────────────
+
+  async getOpponents(userId: string, sessionId: string) {
+    const session = await this.prisma.statSession.findUnique({
+      where: { id: sessionId },
+      select: { id: true, teamId: true },
+    })
+    if (!session) throw new NotFoundException('Estadística no encontrada')
+    if (!(await canViewTeam(this.prisma, userId, session.teamId))) {
+      throw new ForbiddenException('No tienes acceso a este equipo')
+    }
+
+    const opponents = await this.prisma.opponentPlayer.findMany({
+      where: { statSessionId: sessionId },
+      orderBy: { number: 'asc' },
+      include: { stats: true },
+    })
+
+    return opponents.map((op) => ({
+      id: op.id,
+      opponentPlayerId: op.id,
+      userId: op.userId,
+      number: op.number,
+      name: op.name,
+      position: op.position,
+      stats: op.stats,
+    }))
+  }
+
+  async addOpponents(
+    userId: string,
+    sessionId: string,
+    dto: AddStatSessionOpponentPlayersDto,
+  ) {
+    const session = await this.prisma.statSession.findUnique({
+      where: { id: sessionId },
+      select: { id: true, teamId: true },
+    })
+    if (!session) throw new NotFoundException('Estadística no encontrada')
+    await assertCanManageLiveStats(this.prisma, userId, session.teamId)
+
+    const numbers = dto.players.map((p) => p.number)
+    const dup = numbers.find((n, i) => numbers.indexOf(n) !== i)
+    if (dup !== undefined) {
+      throw new BadRequestException(`Número de jugador duplicado: ${dup}`)
+    }
+
+    const existing = await this.prisma.opponentPlayer.findMany({
+      where: { statSessionId: sessionId },
+      select: { number: true },
+    })
+
+    if (existing.length + dto.players.length > MAX_OPPONENTS_PER_SESSION) {
+      throw new BadRequestException(
+        `Una sesión no puede tener más de ${MAX_OPPONENTS_PER_SESSION} rivales. Ya hay ${existing.length}.`,
+      )
+    }
+
+    const existingNums = new Set(existing.map((e) => e.number))
+    for (const n of numbers) {
+      if (existingNums.has(n)) {
+        throw new ConflictException(`Ya existe un rival con el número ${n}`)
+      }
+    }
+
+    await this.prisma.opponentPlayer.createMany({
+      data: dto.players.map((p) => ({
+        statSessionId: sessionId,
+        number: p.number,
+        name: p.name ?? null,
+        position: p.position ?? null,
+      })),
+    })
+
+    return this.getOpponents(userId, sessionId)
+  }
+
+  async updateOpponentStats(
+    userId: string,
+    sessionId: string,
+    opponentPlayerId: string,
+    dto: UpdateStatSessionOpponentStatsDto,
+  ) {
+    const session = await this.prisma.statSession.findUnique({
+      where: { id: sessionId },
+      select: { id: true, teamId: true },
+    })
+    if (!session) throw new NotFoundException('Estadística no encontrada')
+    await assertCanManageLiveStats(this.prisma, userId, session.teamId)
+
+    const opponent = await this.prisma.opponentPlayer.findUnique({
+      where: { id: opponentPlayerId },
+      select: { id: true, statSessionId: true },
+    })
+    if (!opponent || opponent.statSessionId !== sessionId) {
+      throw new NotFoundException('Jugador rival no encontrado')
+    }
+
+    const current = await this.prisma.opponentPlayerStats.findUnique({
+      where: { opponentPlayerId: opponent.id },
+    })
+
+    // Recalcular puntos y TC a partir de 2P/3P/TL (fuente de verdad)
+    const p2m =
+      dto.twoPointersMade !== undefined
+        ? dto.twoPointersMade
+        : current?.twoPointersMade ?? 0
+    const p2a =
+      dto.twoPointersAttempted !== undefined
+        ? dto.twoPointersAttempted
+        : current?.twoPointersAttempted ?? 0
+    const p3m =
+      dto.threePointersMade !== undefined
+        ? dto.threePointersMade
+        : current?.threePointersMade ?? 0
+    const p3a =
+      dto.threePointersAttempted !== undefined
+        ? dto.threePointersAttempted
+        : current?.threePointersAttempted ?? 0
+    const ftm =
+      dto.freeThrowsMade !== undefined
+        ? dto.freeThrowsMade
+        : current?.freeThrowsMade ?? 0
+    const fta =
+      dto.freeThrowsAttempted !== undefined
+        ? dto.freeThrowsAttempted
+        : current?.freeThrowsAttempted ?? 0
+
+    validateShotBreakdown({
+      twoPointersMade: p2m,
+      twoPointersAttempted: p2a,
+      threePointersMade: p3m,
+      threePointersAttempted: p3a,
+      freeThrowsMade: ftm,
+      freeThrowsAttempted: fta,
+    })
+
+    const derivedFg = derivedFieldGoals({
+      twoPointersMade: p2m,
+      twoPointersAttempted: p2a,
+      threePointersMade: p3m,
+      threePointersAttempted: p3a,
+    })
+    const recomputedPoints = pointsFromBreakdown({
+      twoPointersMade: p2m,
+      threePointersMade: p3m,
+      freeThrowsMade: ftm,
+    })
+
+    const data: any = {
+      twoPointersMade: p2m,
+      twoPointersAttempted: p2a,
+      threePointersMade: p3m,
+      threePointersAttempted: p3a,
+      freeThrowsMade: ftm,
+      freeThrowsAttempted: fta,
+      fieldGoalsMade: derivedFg.fieldGoalsMade,
+      fieldGoalsAttempted: derivedFg.fieldGoalsAttempted,
+      points: recomputedPoints,
+    }
+
+    const passthrough: (keyof UpdateStatSessionOpponentStatsDto)[] = [
+      'minutes',
+      'seconds',
+      'rebounds',
+      'reboundsOff',
+      'reboundsDef',
+      'assists',
+      'steals',
+      'blocks',
+      'turnovers',
+      'fouls',
+      'blocksAgainst',
+      'foulsDrawn',
+      'plusMinus',
+    ]
+    for (const f of passthrough) {
+      const v = dto[f]
+      if (v !== undefined) data[f] = v
+    }
+
+    return this.prisma.opponentPlayerStats.upsert({
+      where: { opponentPlayerId: opponent.id },
+      update: data,
+      create: {
+        opponentPlayerId: opponent.id,
+        ...data,
+      },
+    })
+  }
+
+  async removeOpponentPlayer(
+    userId: string,
+    sessionId: string,
+    opponentPlayerId: string,
+  ) {
+    const session = await this.prisma.statSession.findUnique({
+      where: { id: sessionId },
+      select: { id: true, teamId: true },
+    })
+    if (!session) throw new NotFoundException('Estadística no encontrada')
+    await assertCanManageLiveStats(this.prisma, userId, session.teamId)
+
+    const opponent = await this.prisma.opponentPlayer.findUnique({
+      where: { id: opponentPlayerId },
+      select: { id: true, statSessionId: true },
+    })
+    if (!opponent || opponent.statSessionId !== sessionId) {
+      throw new NotFoundException('Jugador rival no encontrado')
+    }
+
+    await this.prisma.opponentPlayer.delete({
+      where: { id: opponentPlayerId },
+    })
+
+    return { ok: true }
+  }
+
+  // ─────────────────────────────────────────────
   // CANDIDATOS
   // ─────────────────────────────────────────────
 
@@ -643,8 +871,8 @@ if (dto.reopen === true && session.closedAt) {
     teamScore: number | null
     opponentScore: number | null
     createdAt: Date
-    includeInTeamStats: boolean // 👈 NUEVO
-    closedAt: Date | null // 👈 NUEVO
+    includeInTeamStats: boolean
+    closedAt: Date | null
     match: {
       id: string
       opponent: string
@@ -668,8 +896,8 @@ if (dto.reopen === true && session.closedAt) {
       teamScore: s.match?.teamScore ?? s.teamScore,
       opponentScore: s.match?.opponentScore ?? s.opponentScore,
       playerCount: s._count.playerStats,
-      includeInTeamStats: s.includeInTeamStats, // 👈 NUEVO
-      closedAt: s.closedAt ? s.closedAt.toISOString() : null, // 👈 NUEVO
+      includeInTeamStats: s.includeInTeamStats,
+      closedAt: s.closedAt ? s.closedAt.toISOString() : null,
       match: s.match
         ? {
             id: s.match.id,

@@ -588,6 +588,19 @@ export class MatchService {
       freeThrowsMade: ftm,
     })
 
+        // Rebotes: si el cliente envía desglose, el total es Off + Def.
+    // Si no lo envía (clientes antiguos), no tocamos los rebotes.
+    const hasRebBreakdown =
+      stats.reboundsOff !== undefined || stats.reboundsDef !== undefined
+    const rebOff =
+      stats.reboundsOff !== undefined
+        ? stats.reboundsOff
+        : current?.reboundsOff ?? 0
+    const rebDef =
+      stats.reboundsDef !== undefined
+        ? stats.reboundsDef
+        : current?.reboundsDef ?? 0
+
     // Construimos el payload sin los campos derivados del DTO, y los
     // añadimos calculados al final. `stats.points`,
     // `stats.fieldGoalsMade` y `stats.fieldGoalsAttempted` se ignoran.
@@ -609,6 +622,13 @@ export class MatchService {
       fieldGoalsMade: derivedFg.fieldGoalsMade,
       fieldGoalsAttempted: derivedFg.fieldGoalsAttempted,
       points: recomputedPoints,
+      ...(hasRebBreakdown
+        ? {
+            reboundsOff: rebOff,
+            reboundsDef: rebDef,
+            rebounds: rebOff + rebDef,
+          }
+        : {}),
     }
 
     return this.prisma.matchPlayerStats.upsert({
@@ -1146,6 +1166,14 @@ export class MatchService {
       })),
     })
 
+        // El helper no expone el desglose de rebotes: lo tomamos del registro.
+    const rebByUser = new Map(match.playerStats.map((ps) => [ps.userId, ps]))
+    const playersWithRebounds = payload.players.map((p) => ({
+      ...p,
+      reboundsOff: rebByUser.get(p.userId)?.reboundsOff ?? 0,
+      reboundsDef: rebByUser.get(p.userId)?.reboundsDef ?? 0,
+    }))
+
     const viewerRole = await resolveViewerStatsRole(
       this.prisma,
       userId,
@@ -1167,8 +1195,9 @@ export class MatchService {
       payload,
     )
 
-    return {
+        return {
       ...payload,
+      players: playersWithRebounds,
       visibleMetrics: Array.from(visibleMetrics),
       excludedPlayerIds: match.excludedPlayers.map((e) => e.userId),
     }
@@ -1242,10 +1271,13 @@ export class MatchService {
             fieldGoalsAttempted: op.stats.fieldGoalsAttempted,
             threePointersMade: op.stats.threePointersMade,
             threePointersAttempted: op.stats.threePointersAttempted,
-            freeThrowsMade: op.stats.freeThrowsMade,
-            freeThrowsAttempted: op.stats.freeThrowsAttempted,
-          }
-        : null,
+                     freeThrowsMade: op.stats.freeThrowsMade,
+         freeThrowsAttempted: op.stats.freeThrowsAttempted,
+         blocksAgainst: op.stats.blocksAgainst,
+         foulsDrawn: op.stats.foulsDrawn,
+         plusMinus: op.stats.plusMinus,
+       }
+     : null,
     }))
   }
 
@@ -1362,15 +1394,87 @@ export class MatchService {
       'blocksAgainst',
       'foulsDrawn',
       'plusMinus',
-      'fieldGoalsMade',
-      'fieldGoalsAttempted',
-      'threePointersMade',
+         'fieldGoalsMade',
+   'fieldGoalsAttempted',
+   'twoPointersMade',
+   'twoPointersAttempted',
+   'threePointersMade',
       'threePointersAttempted',
       'freeThrowsMade',
       'freeThrowsAttempted',
     ]
     for (const f of fields) {
       if (dto[f] !== undefined) data[f] = dto[f]
+    }
+
+    // Fuente de verdad única, igual que en upsertPlayerStats:
+    //   REB = Off + Def · FGM = 2PM + 3PM · FGA = 2PA + 3PA
+    //   PTS = 2·2PM + 3·3PM + FTM
+    const prev = await this.prisma.matchOpponentPlayerStats.findUnique({
+      where: { matchOpponentPlayerId: opponent.id },
+    })
+    const pick = (k: string): number =>
+      dto[k] !== undefined ? dto[k] : (prev as any)?.[k] ?? 0
+
+    if (dto.reboundsOff !== undefined || dto.reboundsDef !== undefined) {
+      data.reboundsOff = pick('reboundsOff')
+      data.reboundsDef = pick('reboundsDef')
+      data.rebounds = data.reboundsOff + data.reboundsDef
+    }
+
+    const hasShots =
+      dto.twoPointersMade !== undefined ||
+      dto.twoPointersAttempted !== undefined ||
+      dto.threePointersMade !== undefined ||
+      dto.threePointersAttempted !== undefined ||
+      dto.freeThrowsMade !== undefined ||
+      dto.freeThrowsAttempted !== undefined
+
+    if (hasShots) {
+      const p2m = pick('twoPointersMade')
+      const p2a = pick('twoPointersAttempted')
+      const p3m = pick('threePointersMade')
+      const p3a = pick('threePointersAttempted')
+      const ftm = pick('freeThrowsMade')
+      const fta = pick('freeThrowsAttempted')
+      validateShotBreakdown({
+        twoPointersMade: p2m,
+        twoPointersAttempted: p2a,
+        threePointersMade: p3m,
+        threePointersAttempted: p3a,
+        freeThrowsMade: ftm,
+        freeThrowsAttempted: fta,
+      })
+      data.twoPointersMade = p2m
+      data.twoPointersAttempted = p2a
+      data.threePointersMade = p3m
+      data.threePointersAttempted = p3a
+      data.freeThrowsMade = ftm
+      data.freeThrowsAttempted = fta
+      data.fieldGoalsMade = p2m + p3m
+      data.fieldGoalsAttempted = p2a + p3a
+      data.points = 2 * p2m + 3 * p3m + ftm
+    }
+
+        // Rebotes: el total siempre es Off + Def (fuente de verdad única).
+    const hasRebBreakdown =
+      dto.reboundsOff !== undefined || dto.reboundsDef !== undefined
+    if (hasRebBreakdown) {
+      const currentStats =
+        await this.prisma.matchOpponentPlayerStats.findUnique({
+          where: { matchOpponentPlayerId: opponent.id },
+        })
+      const rebOff =
+        dto.reboundsOff !== undefined
+          ? dto.reboundsOff
+          : currentStats?.reboundsOff ?? 0
+      const rebDef =
+        dto.reboundsDef !== undefined
+          ? dto.reboundsDef
+          : currentStats?.reboundsDef ?? 0
+      data.reboundsOff = rebOff
+      data.reboundsDef = rebDef
+      data.rebounds = rebOff + rebDef
     }
 
     return this.prisma.matchOpponentPlayerStats.upsert({

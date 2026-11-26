@@ -25,6 +25,8 @@ type MatchLoaded = {
     seconds: number | null
     points: number
     rebounds: number
+    reboundsOff?: number | null
+    reboundsDef?: number | null
     assists: number
     steals: number
     blocks: number
@@ -76,6 +78,8 @@ export class BasketballStatsService {
         seconds: ps.seconds,
         points: ps.points,
         rebounds: ps.rebounds,
+        reboundsOff: ps.reboundsOff ?? 0,
+        reboundsDef: ps.reboundsDef ?? 0,
         assists: ps.assists,
         steals: ps.steals,
         blocks: ps.blocks,
@@ -116,8 +120,10 @@ export class BasketballStatsService {
     let blocksAgainst = 0
     let foulsDrawn = 0
     let plusMinus = 0
-    let fgm = 0
-    let fga = 0
+      let twoPM = 0
+  let twoPA = 0
+  let fgm = 0
+  let fga = 0
     let tpm = 0
     let tpa = 0
     let ftm = 0
@@ -144,8 +150,10 @@ export class BasketballStatsService {
       blocksAgainst += pm.teamSummary.blocksAgainst
       foulsDrawn += pm.teamSummary.foulsDrawn
       plusMinus += pm.teamSummary.plusMinus
-      fgm += pm.teamSummary.fieldGoalsMade
-      fga += pm.teamSummary.fieldGoalsAttempted
+          twoPM += pm.teamSummary.twoPointersMade
+    twoPA += pm.teamSummary.twoPointersAttempted
+    fgm += pm.teamSummary.fieldGoalsMade
+    fga += pm.teamSummary.fieldGoalsAttempted
       tpm += pm.teamSummary.threePointersMade
       tpa += pm.teamSummary.threePointersAttempted
       ftm += pm.teamSummary.freeThrowsMade
@@ -213,9 +221,12 @@ export class BasketballStatsService {
       blocksAgainst,
       foulsDrawn,
       plusMinus,
-      valuation: teamValuation,
-      valuationPerMatch: perMatch(teamValuation, matchesCount),
-      fieldGoalsMade: fgm,
+          valuation: teamValuation,
+    valuationPerMatch: perMatch(teamValuation, matchesCount),
+    twoPointersMade: twoPM,
+    twoPointersAttempted: twoPA,
+    twoPointersPct: pct(twoPM, twoPA),
+    fieldGoalsMade: fgm,
       fieldGoalsAttempted: fga,
       fieldGoalPct: pct(fgm, fga),
       threePointersMade: tpm,
@@ -228,19 +239,22 @@ export class BasketballStatsService {
 
     // ── Por jugador
     type PlayerAgg = {
-      userId: string
-      name: string
-      lastName: string
-      matches: number
-      wins: number
-      losses: number
-      draws: number
-      availabilityCount: number
-      teamMatches: number
-      minutes: number
-      points: number
-      rebounds: number
-      assists: number
+  userId: string
+  name: string
+  lastName: string
+  matches: number
+  wins: number
+  losses: number
+  draws: number
+  availabilityCount: number
+  teamMatches: number
+  minutes: number
+  seconds: number
+  points: number
+    rebounds: number
+    reboundsOff: number
+    reboundsDef: number
+    assists: number
       steals: number
       blocks: number
       turnovers: number
@@ -273,9 +287,12 @@ export class BasketballStatsService {
           availabilityCount: 0,
           teamMatches: matchesCount,
           minutes: 0,
-          points: 0,
-          rebounds: 0,
-          assists: 0,
+      seconds: 0,
+      points: 0,
+        rebounds: 0,
+        reboundsOff: 0,
+        reboundsDef: 0,
+        assists: 0,
           steals: 0,
           blocks: 0,
           turnovers: 0,
@@ -323,9 +340,12 @@ export class BasketballStatsService {
           agg.availabilityCount++
         }
 
-        if (typeof p.minutes === 'number') agg.minutes += p.minutes
+            if (typeof p.minutes === 'number') agg.minutes += p.minutes
+    if (typeof p.seconds === 'number') agg.seconds += p.seconds
         agg.points += p.points
-        agg.rebounds += p.rebounds
+      agg.rebounds += p.rebounds
+      agg.reboundsOff += p.reboundsOff ?? 0
+      agg.reboundsDef += p.reboundsDef ?? 0
         agg.assists += p.assists
         agg.steals += p.steals
         agg.blocks += p.blocks
@@ -381,10 +401,13 @@ export class BasketballStatsService {
         })
 
         return {
-          ...p,
-          minutesPerMatch: perMatch(p.minutes, p.matches),
-          pointsPerMatch: perMatch(p.points, p.matches),
-          twoPointersPct: pct(p.twoPointersMade, p.twoPointersAttempted),
+      ...p,
+      reboundsOff: p.reboundsOff,
+      reboundsDef: p.reboundsDef,
+      seconds: p.seconds,
+      minutesPerMatch: perMatch(p.minutes, p.matches),
+      pointsPerMatch: perMatch(p.points, p.matches),
+      twoPointersPct: pct(p.twoPointersMade, p.twoPointersAttempted),
           fieldGoalPct: pct(p.fieldGoalsMade, p.fieldGoalsAttempted),
           threePointPct: pct(p.threePointersMade, p.threePointersAttempted),
           freeThrowPct: pct(p.freeThrowsMade, p.freeThrowsAttempted),
@@ -487,12 +510,18 @@ export class BasketballStatsService {
         blocks: pm.teamSummary.blocks,
         turnovers: pm.teamSummary.turnovers,
         valuation: pm.teamSummary.valuation,
-                twoPointersMade: pm.teamSummary.twoPointersMade,
-        twoPointersAttempted: pm.teamSummary.twoPointersAttempted,
-        threePointersMade: pm.teamSummary.threePointersMade,
-        threePointersAttempted: pm.teamSummary.threePointersAttempted,
-        fieldGoalsMade: pm.teamSummary.fieldGoalsMade,
-        fieldGoalsAttempted: pm.teamSummary.fieldGoalsAttempted,
+              twoPointersMade: pm.teamSummary.twoPointersMade,
+      twoPointersAttempted: pm.teamSummary.twoPointersAttempted,
+      twoPointersPct: pct(
+        pm.teamSummary.twoPointersMade,
+        pm.teamSummary.twoPointersAttempted,
+      ),
+      threePointersMade: pm.teamSummary.threePointersMade,
+      threePointersAttempted: pm.teamSummary.threePointersAttempted,
+      fieldGoalsMade: pm.teamSummary.fieldGoalsMade,
+      fieldGoalsAttempted: pm.teamSummary.fieldGoalsAttempted,
+      freeThrowsMade: pm.teamSummary.freeThrowsMade,
+      freeThrowsAttempted: pm.teamSummary.freeThrowsAttempted,
         winRate: r === 'WIN' ? 100 : r === 'DRAW' ? 50 : 0,
         fieldGoalPct: pct(
           pm.teamSummary.fieldGoalsMade,

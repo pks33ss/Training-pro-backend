@@ -17,6 +17,8 @@ export type BasketballPlayerStatsRow = {
   seconds: number | null
   points: number
   rebounds: number
+  reboundsOff?: number | null
+  reboundsDef?: number | null
   assists: number
   steals: number
   blocks: number
@@ -83,6 +85,20 @@ export function computeValuation(s: {
   blocksAgainst: number
   fouls: number
 }): number {
+  // ⚠️ NO restar (3PA − 3PM) por separado.
+  // fieldGoalsAttempted / fieldGoalsMade YA incluyen los triples,
+  // así que (FGA − FGM) cubre los fallos de 2P y de 3P.
+  // Restar además los triples fallados los descontaría DOS veces.
+  //
+  // Fórmula Euroliga / PIR:
+  //   PTS + REB + AST + STL + BLK + FD
+  //   − (FGA − FGM) − (FTA − FTM) − TO − BLK_AGAINST − FALTAS
+  //
+  // Equivalente desglosado (usar UNO u OTRO, nunca mezclar):
+  //   − (2PA − 2PM) − (3PA − 3PM) − (FTA − FTM)
+  //
+  // threePointersMade/Attempted se mantienen en el tipo de entrada
+  // para no romper las llamadas existentes, pero no se usan aquí.
   return (
     s.points +
     s.rebounds +
@@ -91,7 +107,6 @@ export function computeValuation(s: {
     s.blocks +
     s.foulsDrawn -
     (s.fieldGoalsAttempted - s.fieldGoalsMade) -
-    (s.threePointersAttempted - s.threePointersMade) -
     (s.freeThrowsAttempted - s.freeThrowsMade) -
     s.turnovers -
     s.blocksAgainst -
@@ -131,8 +146,10 @@ export type BasketballMatchStatsResult = {
   }
   teamSummary: {
     points: number
-    opponentPoints: number // 👈 NUEVO
+    opponentPoints: number 
     rebounds: number
+    reboundsOff: number
+    reboundsDef: number
     assists: number
     steals: number
     blocks: number
@@ -154,7 +171,7 @@ export type BasketballMatchStatsResult = {
     threePointPct: number
     freeThrowPct: number
   }
-  players: Array<{
+    players: Array<{
     userId: string
     name: string
     lastName: string
@@ -162,6 +179,8 @@ export type BasketballMatchStatsResult = {
     seconds: number | null
     points: number
     rebounds: number
+    reboundsOff: number
+    reboundsDef: number
     assists: number
     steals: number
     blocks: number
@@ -192,6 +211,8 @@ export function computeBasketballStatsFromMatch(
 
   let points = 0
   let rebounds = 0
+  let reboundsOff = 0
+  let reboundsDef = 0
   let assists = 0
   let steals = 0
   let blocks = 0
@@ -210,8 +231,10 @@ export function computeBasketballStatsFromMatch(
   let fta = 0
 
   const players = match.playerStats.map((ps) => {
-    points += ps.points
+     points += ps.points
     rebounds += ps.rebounds
+    reboundsOff += ps.reboundsOff ?? 0
+    reboundsDef += ps.reboundsDef ?? 0
     assists += ps.assists
     steals += ps.steals
     blocks += ps.blocks
@@ -239,6 +262,8 @@ export function computeBasketballStatsFromMatch(
       seconds: ps.seconds,
       points: ps.points,
       rebounds: ps.rebounds,
+      reboundsOff: ps.reboundsOff ?? 0,
+      reboundsDef: ps.reboundsDef ?? 0,
       assists: ps.assists,
       steals: ps.steals,
       blocks: ps.blocks,
@@ -300,6 +325,8 @@ export function computeBasketballStatsFromMatch(
       points: effectiveTeamScore, // 👈 El resumen usa el efectivo
       opponentPoints: effectiveOpponentScore, // 👈 NUEVO
       rebounds,
+      reboundsOff,
+      reboundsDef,
       assists,
       steals,
       blocks,

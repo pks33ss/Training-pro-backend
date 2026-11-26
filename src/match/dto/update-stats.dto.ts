@@ -29,6 +29,17 @@ export class UpdateStatsDto {
   @IsOptional()
   rebounds?: number
 
+  // ─── Desglose de rebotes (FUENTE DE VERDAD del total) ───────
+  @IsInt()
+  @Min(0)
+  @IsOptional()
+  reboundsOff?: number
+
+  @IsInt()
+  @Min(0)
+  @IsOptional()
+  reboundsDef?: number
+
   @IsInt()
   @Min(0)
   @IsOptional()

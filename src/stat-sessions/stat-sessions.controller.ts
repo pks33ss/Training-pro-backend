@@ -18,6 +18,10 @@ import { CreateStatSessionDto } from './dto/create-stat-session.dto'
 import { UpdateStatSessionDto } from './dto/update-stat-session.dto'
 import { UpdateSessionPlayerStatsDto } from './dto/update-session-player-stats.dto'
 import { ListStatSessionsQueryDto } from './dto/list-stat-sessions-query.dto'
+import {
+  AddStatSessionOpponentPlayersDto,
+  UpdateStatSessionOpponentStatsDto,
+} from './dto/opponent-players.dto'
 
 @UseGuards(AuthGuard)
 @Controller()
@@ -44,7 +48,7 @@ export class StatSessionsController {
     return this.service.create(req.user.id, teamId, dto)
   }
 
-  // ─── Nuevo: sesiones disponibles para el agregado de entrenamientos ───
+  // ─── Sesiones disponibles para el agregado de entrenamientos ───
 
   @Get('teams/:teamId/stat-sessions/training-aggregates')
   listTrainingAggregates(
@@ -108,5 +112,50 @@ export class StatSessionsController {
   @Get('stat-sessions/:id/candidates')
   getCandidates(@Request() req, @Param('id') id: string) {
     return this.service.getCandidates(req.user.id, id)
+  }
+
+  // ─── Rivales de la sesión ─────────────────────────────
+  // 👇 NUEVO (Lote A — unificación tablas de stats)
+
+  @Get('stat-sessions/:id/opponents')
+  getOpponents(@Request() req, @Param('id') id: string) {
+    return this.service.getOpponents(req.user.id, id)
+  }
+
+  @Post('stat-sessions/:id/opponents')
+  addOpponents(
+    @Request() req,
+    @Param('id') id: string,
+    @Body() dto: AddStatSessionOpponentPlayersDto,
+  ) {
+    return this.service.addOpponents(req.user.id, id, dto)
+  }
+
+  @Patch('stat-sessions/:id/opponents/:opponentPlayerId')
+  updateOpponentStats(
+    @Request() req,
+    @Param('id') id: string,
+    @Param('opponentPlayerId') opponentPlayerId: string,
+    @Body() dto: UpdateStatSessionOpponentStatsDto,
+  ) {
+    return this.service.updateOpponentStats(
+      req.user.id,
+      id,
+      opponentPlayerId,
+      dto,
+    )
+  }
+
+  @Delete('stat-sessions/:id/opponents/:opponentPlayerId')
+  removeOpponentPlayer(
+    @Request() req,
+    @Param('id') id: string,
+    @Param('opponentPlayerId') opponentPlayerId: string,
+  ) {
+    return this.service.removeOpponentPlayer(
+      req.user.id,
+      id,
+      opponentPlayerId,
+    )
   }
 }

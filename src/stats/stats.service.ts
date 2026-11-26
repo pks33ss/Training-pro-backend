@@ -683,9 +683,11 @@ const visiblePlayerKeys = buildVisibleKeys(
           },
           minutes: ps.minutes,
           seconds: ps.seconds, 
-          points: ps.points,
-          rebounds: ps.rebounds,
-          assists: ps.assists,
+                points: ps.points,
+      rebounds: ps.rebounds,
+      reboundsOff: ps.reboundsOff ?? 0,
+      reboundsDef: ps.reboundsDef ?? 0,
+      assists: ps.assists,
           steals: ps.steals,
           blocks: ps.blocks,
           turnovers: ps.turnovers,
@@ -723,9 +725,11 @@ const visiblePlayerKeys = buildVisibleKeys(
     let blocksAgainst = 0
     let foulsDrawn = 0
     let plusMinus = 0
-    let fgm = 0
-    let fga = 0
-    let tpm = 0
+    let twoPM = 0
+  let twoPA = 0
+  let fgm = 0
+  let fga = 0
+  let tpm = 0
     let tpa = 0
     let ftm = 0
     let fta = 0
@@ -765,7 +769,9 @@ const visiblePlayerKeys = buildVisibleKeys(
       blocksAgainst += playerRow.blocksAgainst
       foulsDrawn += playerRow.foulsDrawn
       plusMinus += playerRow.plusMinus ?? 0
-      fgm += playerRow.fieldGoalsMade
+      twoPM += playerRow.twoPointersMade
+  twoPA += playerRow.twoPointersAttempted
+  fgm += playerRow.fieldGoalsMade
       fga += playerRow.fieldGoalsAttempted
       tpm += playerRow.threePointersMade
       tpa += playerRow.threePointersAttempted
@@ -784,10 +790,13 @@ const visiblePlayerKeys = buildVisibleKeys(
         losses: matchResult === 'LOSS' ? 1 : 0,
         draws: matchResult === 'DRAW' ? 1 : 0,
         availabilityCount: availability === 'YES' ? 1 : 0,
-        minutes: playerRow.minutes,
-        points: playerRow.points,
-        rebounds: playerRow.rebounds,
-        assists: playerRow.assists,
+            minutes: playerRow.minutes,
+    seconds: playerRow.seconds,
+    points: playerRow.points,
+    rebounds: playerRow.rebounds,
+    reboundsOff: playerRow.reboundsOff ?? 0,
+    reboundsDef: playerRow.reboundsDef ?? 0,
+    assists: playerRow.assists,
         steals: playerRow.steals,
         blocks: playerRow.blocks,
         turnovers: playerRow.turnovers,
@@ -865,8 +874,11 @@ const visiblePlayerKeys = buildVisibleKeys(
       foulsDrawn,
       plusMinus,
       valuation: teamValuation,
-      valuationPerMatch: perMatchAvg(teamValuation, matchesCount),
-      fieldGoalsMade: fgm,
+    valuationPerMatch: perMatchAvg(teamValuation, matchesCount),
+    twoPointersMade: twoPM,
+    twoPointersAttempted: twoPA,
+    twoPointersPct: pct(twoPM, twoPA),
+    fieldGoalsMade: fgm,
       fieldGoalsAttempted: fga,
       fieldGoalPct: pct(fgm, fga),
       threePointersMade: tpm,
