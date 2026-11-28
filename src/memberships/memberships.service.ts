@@ -125,6 +125,7 @@ async findMine(userId: string) {
             name: true,
             lastName: true,
             username: true,
+            profilePhoto: true,
             avatar: true,
             email: true,
             isGhost: true,

@@ -17,7 +17,8 @@ model User {
   name         String
   lastName     String
   phone        String?
-  avatar       String?
+  avatar        String?
+  profilePhoto  String?
   bio          String?
   role         GlobalRole  @default(USER)
   licenseType  LicenseType @default(BETA)

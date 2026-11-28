@@ -19,6 +19,10 @@ export class UpdatePlayerProfileDto {
   @MaxLength(20)
   dni?: string | null
 
+    @IsOptional()
+  @IsString()
+  photo?: string | null
+
   @IsOptional()
   @IsString()
   @MaxLength(120)

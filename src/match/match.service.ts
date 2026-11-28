@@ -28,6 +28,7 @@ const USER_SELECT = {
   lastName: true,
   username: true,
   avatar: true,
+  profilePhoto: true,
   email: true,
   isGhost: true,
 } as const

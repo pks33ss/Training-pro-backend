@@ -255,6 +255,16 @@ export class UserController {
     )
   }
 
+  @Put(':userId/photo')
+  async updateUserPhoto(
+    @Request() req,
+    @Param('userId') userId: string,
+    @Body('profilePhoto') profilePhoto: string | null,
+  ) {
+    return this.userService.updateUserPhoto(req.user.id, userId, profilePhoto ?? null)
+  }
+
+
   @Put(':id/ghost-profile')
   async updateGhostProfile(
     @Request() req,

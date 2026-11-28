@@ -279,6 +279,7 @@ export class TeamService {
                 lastName: true,
                 username: true,
                 avatar: true,
+                profilePhoto: true,
                 email: true,
                 isGhost: true,
               },

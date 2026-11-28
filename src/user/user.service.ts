@@ -168,6 +168,8 @@ export class UserService {
 
   return user
 }
+
+
   async findById(viewerId: string, id: string) {
     const user = await this.prisma.user.findUnique({
       where: { id },
@@ -177,10 +179,11 @@ export class UserService {
         name: true,
         lastName: true,
         email: true,
-        phone: true,
-        avatar: true,
-        bio: true,
-        role: true,
+      phone: true,
+      avatar: true,
+      profilePhoto: true,
+      bio: true,
+      role: true,
         licenseType: true,
         licenseSport: true,
         isGhost: true,
@@ -678,6 +681,7 @@ async getMe(userId: string) {
       lastName: true,
       phone: true,
       avatar: true,
+      profilePhoto: true,
       bio: true,
       role: true,
       licenseType: true,
@@ -967,6 +971,7 @@ async getMe(userId: string) {
         name: true,
         lastName: true,
         avatar: true,
+        profilePhoto: true,
         bio: true,
         role: true,
         isGhost: true,
@@ -1003,10 +1008,11 @@ async getMe(userId: string) {
         name: true,
         lastName: true,
         email: true,
-        phone: true,
-        avatar: true,
-        bio: true,
-        role: true,
+      phone: true,
+      avatar: true,
+      profilePhoto: true,
+      bio: true,
+      role: true,
         isGhost: true,
         memberships: {
           where: { status: 'ACTIVE' },
@@ -1599,7 +1605,38 @@ async getMe(userId: string) {
       update: updateData,
     })
 
-    return profile
+    // Foto de jugadora: campo propio en User, independiente del avatar.
+    // Acepta dataURL (se sube a Cloudinary), URL ya alojada, o null para quitarla.
+    const rawPhoto = (data as any).photo
+    if (rawPhoto !== undefined) {
+      let url: string | null = null
+      if (typeof rawPhoto === 'string' && rawPhoto.startsWith('data:')) {
+        try {
+          const uploaded = await this.cloudinaryService.uploadImage(
+            rawPhoto,
+            `training-pro/players/${targetUserId}`,
+          )
+          url = uploaded.url
+        } catch (err) {
+          console.error('Error subiendo foto de jugadora:', err)
+          throw new ConflictException(
+            'No se pudo procesar la foto. Inténtalo de nuevo más tarde.',
+          )
+        }
+      } else if (typeof rawPhoto === 'string' && rawPhoto.trim().length > 0) {
+        url = rawPhoto.trim()
+      }
+      await this.prisma.user.update({
+        where: { id: targetUserId },
+        data: { profilePhoto: url },
+      })
+    }
+
+    const owner = await this.prisma.user.findUnique({
+      where: { id: targetUserId },
+      select: { profilePhoto: true },
+    })
+    return { ...profile, profilePhoto: owner?.profilePhoto ?? null }
   }
 
   // ============================================
@@ -1708,6 +1745,49 @@ async getMe(userId: string) {
 
     return { deleted: true, id: injuryId }
   }
+
+  // ============================================
+  // FOTO DE JUGADORA (independiente del avatar)
+  // ============================================
+  async updateUserPhoto(
+    actorId: string,
+    targetUserId: string,
+    profilePhoto: string | null,
+  ) {
+    await assertCanEditPlayerProfile(this.prisma, actorId, targetUserId)
+
+    let toSave = profilePhoto
+    if (typeof toSave === 'string' && toSave.startsWith('data:')) {
+      try {
+        const { url } = await this.cloudinaryService.uploadImage(
+          toSave,
+          `training-pro/photos/${targetUserId}`,
+        )
+        toSave = url
+      } catch (err) {
+        console.error('Error subiendo foto de jugadora a Cloudinary:', err)
+        throw new ConflictException(
+          'No se pudo procesar la foto. Inténtalo de nuevo más tarde.',
+        )
+      }
+    }
+
+    return this.prisma.user.update({
+      where: { id: targetUserId },
+      data: { profilePhoto: toSave === '' ? null : toSave },
+      select: {
+        id: true,
+        username: true,
+        name: true,
+        lastName: true,
+        avatar: true,
+        profilePhoto: true,
+      },
+    })
+  }
+
+
+
 
   async updateTacticalBackground(
     userId: string,

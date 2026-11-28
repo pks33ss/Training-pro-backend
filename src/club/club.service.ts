@@ -1154,6 +1154,7 @@ async findClubPlayers(userId: string, clubId: string) {
       name: true,
       lastName: true,
       avatar: true,
+      profilePhoto: true, 
       bio: true,
       isGhost: true,
       memberships: {
@@ -1184,6 +1185,7 @@ async findClubPlayers(userId: string, clubId: string) {
       name: player.name,
       lastName: player.lastName,
       avatar: player.avatar,
+       profilePhoto: player.profilePhoto,
       bio: player.bio,
       isGhost: player.isGhost,
       memberships: player.memberships.map((m) => ({

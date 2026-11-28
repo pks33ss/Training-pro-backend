@@ -936,63 +936,53 @@ export async function canEditPlayerProfile(
   viewerId: string,
   targetUserId: string,
 ): Promise<boolean> {
+  // Bypass: superadmin y el propio usuario
   if (await isSuperAdmin(prisma, viewerId)) return true
-
   const target = await prisma.user.findUnique({
     where: { id: targetUserId },
     select: { id: true, isGhost: true, deletedAt: true },
   })
   if (!target || target.deletedAt) return false
-
   if (viewerId === targetUserId) return true
 
-  if (!target.isGhost) return false
-
+  // Obtener clubes y equipos del target
   const targetClubMemberships = await prisma.clubMember.findMany({
     where: { userId: targetUserId, isActive: true },
     select: { clubId: true },
   })
   const clubIds = targetClubMemberships.map((c) => c.clubId)
-
   const targetTeamMemberships = await prisma.teamMembership.findMany({
     where: { userId: targetUserId, status: 'ACTIVE' },
-    select: { teamId: true },
+    select: { teamId: true, team: { select: { clubId: true } } },
   })
-  const teamIds = targetTeamMemberships.map((m) => m.teamId)
 
-  if (clubIds.length === 0 && teamIds.length === 0) return false
+  if (clubIds.length === 0 && targetTeamMemberships.length === 0) return false
 
-  if (clubIds.length > 0) {
-    const clubAdmin = await prisma.clubMember.findFirst({
-      where: {
-        userId: viewerId,
-        clubId: { in: clubIds },
-        isActive: true,
-        roleRef: { name: 'ADMIN_CLUB' },
-      },
-      select: { id: true },
-    })
-    if (clubAdmin) return true
+  // Consultar el permiso granular "player_profile:edit" para cada club/equipo
+  for (const clubId of clubIds) {
+    const hasPermission = await permissionsService.can(
+      prisma,
+      viewerId,
+      'player_profile',
+      'edit',
+      { clubId },
+    )
+    if (hasPermission) return true
   }
 
-  if (teamIds.length > 0) {
-    const teamStaff = await prisma.teamMembership.findFirst({
-      where: {
-        userId: viewerId,
-        teamId: { in: teamIds },
-        status: 'ACTIVE',
-        roles: {
-          some: { roleRef: { name: { in: STAFF_TEAM_ROLES as any } } },
-        },
-      },
-      select: { id: true },
-    })
-    if (teamStaff) return true
+  for (const tm of targetTeamMemberships) {
+    const hasPermission = await permissionsService.can(
+      prisma,
+      viewerId,
+      'player_profile',
+      'edit',
+      { clubId: tm.team.clubId, teamId: tm.teamId },
+    )
+    if (hasPermission) return true
   }
 
   return false
 }
-
 export async function assertCanViewPlayerProfile(
   prisma: PrismaLike,
   viewerId: string,
