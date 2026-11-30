@@ -35,6 +35,8 @@ import { LiveEventsModule } from './live-events/live-events.module'
 import { MatchImportModule } from './match-import/match-import.module'
 import { AnalyticsModule } from './analytics/analytics.module';
 
+import { CustomMetricsModule } from './custom-metrics/custom-metrics.module'
+
 // ✅ NUEVO — Lote 1: Cumplimiento legal
 import { LegalModule } from './legal/legal.module';
 
@@ -72,7 +74,7 @@ import { LegalModule } from './legal/legal.module';
 
     LibraryModule,
     PlaybookModule,
-
+ CustomMetricsModule,
     PaymentsModule,
 
     AdminModule,

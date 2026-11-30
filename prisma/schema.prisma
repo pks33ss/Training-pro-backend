@@ -129,6 +129,7 @@ model Club {
   roles Role[]
 
   permissionAuditLogs PermissionAuditLog[] @relation("PermissionAuditClub")
+ 
 }
 
 model ClubMember {
@@ -183,6 +184,8 @@ model Team {
   plays           Play[]
   statSessions    StatSession[]
   opponentPlayers TeamOpponentPlayer[]
+
+  customMetrics CustomMetric[]
 }
 
 model TeamMembership {
@@ -666,6 +669,9 @@ model MatchPlayerStats {
   threePointersAttempted Int @default(0)
   freeThrowsMade         Int @default(0)
   freeThrowsAttempted    Int @default(0)
+
+    // ── NUEVO: Stats personalizadas (JSON dinámico) ─────────
+  customStats     Json?
 
   blocksAgainst Int  @default(0)
   foulsDrawn    Int  @default(0)
@@ -1256,6 +1262,11 @@ model StatSession {
   // ── NUEVO: Flag para incluir en el agregado de entrenamientos ──
   includeInTeamStats Boolean @default(false)
 
+ // ── NUEVO: Sesiones personalizadas ──────────────────────
+  isCustom        Boolean  @default(false)
+  customMetricIds String[] @default([])
+
+
   // ── Reloj / periodo (desacoplado de LiveStream) ────────
   clockSeconds    Int       @default(600)
   clockRunning    Boolean   @default(false)
@@ -1279,6 +1290,8 @@ model StatSession {
 
   // Eventos crudos de la sesión
   events MatchEvent[]
+
+    customEvents    CustomStatEvent[]
 
   onCourtIntervals StatSessionOnCourt[]
 
@@ -1636,4 +1649,57 @@ model LegalConfig {
   updatedBy         String?
 
   @@map("legal_config")
+}
+
+// Métricas personalizadas reutilizables
+model CustomMetric {
+  id        String   @id @default(cuid())
+  teamId    String   // ← era clubId
+  name      String
+  type      MetricType
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+    events          CustomStatEvent[]
+
+  team      Team     @relation(fields: [teamId], references: [id], onDelete: Cascade)
+
+  @@index([teamId])
+  @@map("custom_metrics")
+}
+
+enum MetricType {
+  COUNTER       // Solo contador (ej: Tapones)
+  SUCCESS_FAIL  // Acierto/Fallo (ej: Tiros de 2)
+}
+
+// Evento de una sesión de estadísticas personalizada.
+// Reemplaza a MatchEvent cuando la sesión es isCustom = true.
+model CustomStatEvent {
+  id            String      @id @default(cuid())
+  statSessionId String
+  statSession   StatSession @relation(fields: [statSessionId], references: [id], onDelete: Cascade)
+
+  metricId      String
+  metric        CustomMetric @relation(fields: [metricId], references: [id], onDelete: Cascade)
+
+  targetId      String   // userId, 'team', o opponentPlayerId
+  targetType    String   // 'PLAYER' | 'TEAM' | 'OPPONENT'
+
+  value         Int      @default(1)   // Para COUNTER (ej: +1 Tapón)
+  made          Int?                    // Para SUCCESS_FAIL (acierto)
+  attempted     Int?                    // Para SUCCESS_FAIL (intento)
+
+  period        Int      @default(1)
+  clockSeconds  Int?
+
+  voidedAt      DateTime?
+  voidedById    String?
+
+  createdAt     DateTime @default(now())
+
+  @@index([statSessionId, createdAt])
+  @@index([statSessionId, metricId])
+  @@index([targetId, targetType])
+  @@map("custom_stat_events")
 }

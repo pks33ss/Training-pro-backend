@@ -13,6 +13,7 @@ import {
   UseGuards,
 } from '@nestjs/common'
 import { AuthGuard } from '../auth/auth.guard'
+import { LicenseGuard } from '../auth/license.guard'
 import { StatSessionsService } from './stat-sessions.service'
 import { CreateStatSessionDto } from './dto/create-stat-session.dto'
 import { UpdateStatSessionDto } from './dto/update-stat-session.dto'
@@ -22,6 +23,8 @@ import {
   AddStatSessionOpponentPlayersDto,
   UpdateStatSessionOpponentStatsDto,
 } from './dto/opponent-players.dto'
+
+
 
 @UseGuards(AuthGuard)
 @Controller()
@@ -47,6 +50,22 @@ export class StatSessionsController {
   ) {
     return this.service.create(req.user.id, teamId, dto)
   }
+
+@Post('teams/:teamId/stat-sessions/custom')
+@UseGuards(AuthGuard, LicenseGuard)
+async createCustom(
+  @Request() req,
+  @Param('teamId') teamId: string,
+  @Body() body: {
+    type: string
+    label: string
+    statDate: string
+    opponent?: string
+    customMetricIds: string[]
+  },
+) {
+  return this.service.createCustom(req.user.id, teamId, body)
+}
 
   // ─── Sesiones disponibles para el agregado de entrenamientos ───
 
@@ -158,4 +177,66 @@ export class StatSessionsController {
       opponentPlayerId,
     )
   }
+
+// ─── Sesiones personalizadas ──────────────────────────────
+
+@Post('stat-sessions/:sessionId/custom-events')
+@UseGuards(AuthGuard, LicenseGuard)
+async createCustomEvent(
+  @Request() req,
+  @Param('sessionId') sessionId: string,
+  @Body() body: {
+    metricId: string
+    targetId: string
+    targetType: 'PLAYER' | 'TEAM' | 'OPPONENT'
+    value?: number
+    made?: number
+    attempted?: number
+    period?: number
+    clockSeconds?: number
+  },
+) {
+  return this.service.createCustomEvent(req.user.id, sessionId, body)
+}
+
+@Patch('stat-sessions/:sessionId/custom-events/:eventId/void')
+@UseGuards(AuthGuard, LicenseGuard)
+async voidCustomEvent(
+  @Request() req,
+  @Param('sessionId') sessionId: string,
+  @Param('eventId') eventId: string,
+) {
+  return this.service.voidCustomEvent(req.user.id, sessionId, eventId)
+}
+
+@Post('stat-sessions/:sessionId/close-custom')
+@UseGuards(AuthGuard, LicenseGuard)
+async closeCustomSession(
+  @Request() req,
+  @Param('sessionId') sessionId: string,
+) {
+  return this.service.closeCustomSession(req.user.id, sessionId)
+}
+
+  @Patch('stat-sessions/:sessionId/custom-metrics')
+  @UseGuards(AuthGuard, LicenseGuard)
+  async updateCustomMetrics(
+    @Request() req,
+    @Param('sessionId') sessionId: string,
+    @Body() body: { customMetricIds: string[]; voidRemovedEvents?: boolean },
+  ) {
+    return this.service.updateSessionMetrics(req.user.id, sessionId, body)
+  }
+
+
+@Get('stat-sessions/:sessionId/custom-snapshot')
+@UseGuards(AuthGuard)
+async getCustomSnapshot(
+  @Request() req,
+  @Param('sessionId') sessionId: string,
+) {
+  return this.service.getCustomSnapshot(req.user.id, sessionId)
+}
+
+
 }

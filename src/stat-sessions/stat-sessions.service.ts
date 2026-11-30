@@ -9,7 +9,7 @@ import {
 } from '@nestjs/common'
 import { Prisma, StatSessionType } from '@prisma/client'
 import { PrismaService } from '../prisma/prisma.service'
-import { assertCanManageLiveStats, canViewTeam } from '../common/access'
+import { assertCanManageLiveStats, canEditTeam, canViewTeam } from '../common/access'
 import { CreateStatSessionDto } from './dto/create-stat-session.dto'
 import { UpdateStatSessionDto } from './dto/update-stat-session.dto'
 import { UpdateSessionPlayerStatsDto } from './dto/update-session-player-stats.dto'
@@ -123,6 +123,13 @@ export class StatSessionsService {
     if (query.season) {
       where.OR = [{ match: { season: query.season } }]
     }
+
+    if (query.isCustom === true) {
+  where.isCustom = true
+} else if (query.isCustom === false || query.isCustom === undefined) {
+  // Por defecto: solo sesiones NO custom (comportamiento actual)
+  where.isCustom = false
+}
 
     // 👇 modo "sesiones del agregado de entrenamientos"
     if (query.trainingAggregatesOnly === 'true') {
@@ -320,6 +327,75 @@ export class StatSessionsService {
       skipDuplicates: true,
     })
   }
+
+async createCustom(
+  userId: string,
+  teamId: string,
+  data: {
+    type: string
+    label: string
+    statDate: string
+    opponent?: string
+    customMetricIds: string[]
+  },
+) {
+  // Validación de equipo
+const team = await this.prisma.team.findUnique({
+  where: { id: teamId },
+    select: { id: true, clubId: true },
+  })
+  if (!team) throw new NotFoundException('Equipo no encontrado')
+
+  if (!(await canEditTeam(this.prisma, userId, teamId))) {
+    throw new ForbiddenException('No tienes permisos para crear sesiones')
+  }
+
+  // Validación de métricas: deben existir y pertenecer al club
+  if (!Array.isArray(data.customMetricIds) || data.customMetricIds.length === 0) {
+    throw new BadRequestException('Debes seleccionar al menos una métrica')
+  }
+  if (data.customMetricIds.length > 20) {
+    throw new BadRequestException('Máximo 20 métricas por sesión')
+  }
+
+const metrics = await this.prisma.customMetric.findMany({
+  where: {
+    id: { in: data.customMetricIds },
+    teamId,
+  },
+  select: { id: true },
+})
+  if (metrics.length !== data.customMetricIds.length) {
+    throw new BadRequestException('Alguna métrica no existe o no pertenece al club')
+  }
+
+  // Validar tipo
+  const validTypes = ['COMPETITION', 'FRIENDLY', 'TRAINING', 'OTHER']
+  if (!validTypes.includes(data.type)) {
+    throw new BadRequestException('Tipo de sesión no válido')
+  }
+
+  return this.prisma.statSession.create({
+    data: {
+      teamId,
+      type: data.type as any,
+      label: data.label.trim(),
+      statDate: new Date(data.statDate),
+      opponent: data.opponent?.trim() || null,
+      createdById: userId,
+      isCustom: true,
+      customMetricIds: data.customMetricIds,
+    },
+    select: {
+      id: true,
+      label: true,
+      type: true,
+      statDate: true,
+      isCustom: true,
+      customMetricIds: true,
+    },
+  })
+}
 
   // ─────────────────────────────────────────────
   // UPDATE HEADER
@@ -911,4 +987,345 @@ export class StatSessionsService {
       createdAt: s.createdAt.toISOString(),
     }
   }
+
+// ─── Sesiones personalizadas ──────────────────────────────
+
+  async createCustomEvent(
+    userId: string,
+    sessionId: string,
+    data: {
+      metricId: string
+      targetId: string
+      targetType: 'PLAYER' | 'TEAM' | 'OPPONENT'
+      value?: number
+      made?: number
+      attempted?: number
+      period?: number
+      clockSeconds?: number
+    },
+  ) {
+    const session = await this.prisma.statSession.findUnique({
+      where: { id: sessionId },
+      select: {
+        id: true,
+        teamId: true,
+        isCustom: true,
+        closedAt: true,
+        customMetricIds: true,
+      },
+    })
+
+    if (!session) throw new NotFoundException('Sesión no encontrada')
+    if (!session.isCustom) {
+      throw new BadRequestException('Esta sesión no es personalizada')
+    }
+    if (session.closedAt) {
+      throw new ForbiddenException('La sesión está cerrada')
+    }
+    if (!(await canEditTeam(this.prisma, userId, session.teamId))) {
+      throw new ForbiddenException('No tienes permisos')
+    }
+    if (!session.customMetricIds.includes(data.metricId)) {
+      throw new BadRequestException('La métrica no pertenece a esta sesión')
+    }
+
+    const metric = await this.prisma.customMetric.findUnique({
+      where: { id: data.metricId },
+      select: { id: true, type: true, teamId: true },
+    })
+    if (!metric || metric.teamId !== session.teamId) {
+      throw new NotFoundException('Métrica no encontrada')
+    }
+
+    const targetId = String(data.targetId ?? '').trim()
+    if (!targetId) throw new BadRequestException('Destino no válido')
+    if (!['PLAYER', 'TEAM', 'OPPONENT'].includes(data.targetType)) {
+      throw new BadRequestException('Tipo de destino no válido')
+    }
+
+    const eventData: any = {
+      statSessionId: sessionId,
+      metricId: data.metricId,
+      targetId,
+      targetType: data.targetType,
+      period: data.period ?? 1,
+      clockSeconds: data.clockSeconds ?? null,
+    }
+
+    if (metric.type === 'COUNTER') {
+      const v = Number(data.value ?? 1)
+      if (!Number.isFinite(v) || v === 0) {
+        throw new BadRequestException('Valor no válido')
+      }
+      eventData.value = Math.trunc(v)
+      eventData.made = null
+      eventData.attempted = null
+    } else {
+      const made = Number(data.made ?? 0)
+      const att = Number(data.attempted ?? 0)
+      if (
+        !Number.isFinite(made) ||
+        !Number.isFinite(att) ||
+        made < 0 ||
+        att < 0 ||
+        made > att
+      ) {
+        throw new BadRequestException('Aciertos/intentos no válidos')
+      }
+      eventData.value = 0
+      eventData.made = Math.trunc(made)
+      eventData.attempted = Math.trunc(att)
+    }
+
+    return this.prisma.customStatEvent.create({
+      data: eventData,
+      select: {
+        id: true,
+        metricId: true,
+        targetId: true,
+        targetType: true,
+        value: true,
+        made: true,
+        attempted: true,
+        period: true,
+        clockSeconds: true,
+        createdAt: true,
+      },
+    })
+  }
+
+async voidCustomEvent(
+  userId: string,
+  sessionId: string,
+  eventId: string,
+) {
+  const session = await this.prisma.statSession.findUnique({
+    where: { id: sessionId },
+    select: { id: true, teamId: true, isCustom: true, closedAt: true },
+  })
+
+  if (!session) throw new NotFoundException('Sesión no encontrada')
+  if (!session.isCustom) throw new BadRequestException('Esta sesión no es personalizada')
+  if (session.closedAt) throw new ForbiddenException('La sesión está cerrada')
+
+  if (!(await canEditTeam(this.prisma, userId, session.teamId))) {
+    throw new ForbiddenException('No tienes permisos')
+  }
+
+  const event = await this.prisma.customStatEvent.findUnique({
+    where: { id: eventId },
+    select: { id: true, statSessionId: true, voidedAt: true },
+  })
+
+  if (!event || event.statSessionId !== sessionId) {
+    throw new NotFoundException('Evento no encontrado')
+  }
+
+  if (event.voidedAt) throw new BadRequestException('El evento ya fue anulado')
+
+  return this.prisma.customStatEvent.update({
+    where: { id: eventId },
+    data: { voidedAt: new Date(), voidedById: userId },
+  })
+}
+
+async closeCustomSession(userId: string, sessionId: string) {
+  const session = await this.prisma.statSession.findUnique({
+    where: { id: sessionId },
+    select: { id: true, teamId: true, isCustom: true, closedAt: true },
+  })
+
+  if (!session) throw new NotFoundException('Sesión no encontrada')
+  if (!session.isCustom) throw new BadRequestException('Esta sesión no es personalizada')
+  if (session.closedAt) throw new BadRequestException('La sesión ya está cerrada')
+
+  if (!(await canEditTeam(this.prisma, userId, session.teamId))) {
+    throw new ForbiddenException('No tienes permisos')
+  }
+
+  return this.prisma.statSession.update({
+    where: { id: sessionId },
+    data: { closedAt: new Date() },
+    select: { id: true, closedAt: true },
+  })
+}
+
+  async updateSessionMetrics(
+    userId: string,
+    sessionId: string,
+    data: { customMetricIds: string[]; voidRemovedEvents?: boolean },
+  ) {
+    const session = await this.prisma.statSession.findUnique({
+      where: { id: sessionId },
+      select: {
+        id: true,
+        teamId: true,
+        isCustom: true,
+        closedAt: true,
+        customMetricIds: true,
+      },
+    })
+
+    if (!session) throw new NotFoundException('Sesión no encontrada')
+    if (!session.isCustom) {
+      throw new BadRequestException('Esta sesión no es personalizada')
+    }
+    if (session.closedAt) {
+      throw new ForbiddenException('La sesión está cerrada')
+    }
+    if (!(await canEditTeam(this.prisma, userId, session.teamId))) {
+      throw new ForbiddenException('No tienes permisos')
+    }
+
+    const ids = Array.from(
+      new Set((data.customMetricIds ?? []).map((x) => String(x))),
+    )
+    if (ids.length === 0) {
+      throw new BadRequestException('La sesión debe medir al menos una métrica')
+    }
+    if (ids.length > 20) {
+      throw new BadRequestException('Máximo 20 métricas por sesión')
+    }
+
+    const found = await this.prisma.customMetric.findMany({
+      where: { id: { in: ids }, teamId: session.teamId },
+      select: { id: true },
+    })
+    if (found.length !== ids.length) {
+      throw new BadRequestException(
+        'Alguna métrica no existe o no pertenece a este equipo',
+      )
+    }
+
+    const removed = session.customMetricIds.filter((id) => !ids.includes(id))
+    let affected = 0
+    if (removed.length > 0) {
+      affected = await this.prisma.customStatEvent.count({
+        where: {
+          statSessionId: sessionId,
+          metricId: { in: removed },
+          voidedAt: null,
+        },
+      })
+      if (affected > 0 && !data.voidRemovedEvents) {
+        throw new BadRequestException({
+          code: 'METRIC_HAS_EVENTS',
+          message: `Las métricas que quitas tienen ${affected} registros. Confirma su anulación para continuar.`,
+          affectedEvents: affected,
+        })
+      }
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      if (affected > 0) {
+        await tx.customStatEvent.updateMany({
+          where: {
+            statSessionId: sessionId,
+            metricId: { in: removed },
+            voidedAt: null,
+          },
+          data: { voidedAt: new Date(), voidedById: userId },
+        })
+      }
+      await tx.statSession.update({
+        where: { id: sessionId },
+        data: { customMetricIds: ids },
+      })
+    })
+
+    return { id: sessionId, customMetricIds: ids, voidedEvents: affected }
+  }
+
+  async getCustomSnapshot(userId: string, sessionId: string) {
+    const session = await this.prisma.statSession.findUnique({
+      where: { id: sessionId },
+      select: {
+        id: true,
+        teamId: true,
+        isCustom: true,
+        closedAt: true,
+        customMetricIds: true,
+        label: true,
+        statDate: true,
+        type: true,
+        opponent: true,
+        team: { select: { id: true, name: true, sport: true } },
+        opponentPlayers: {
+          select: { id: true, number: true, name: true, position: true },
+          orderBy: { number: 'asc' },
+        },
+      },
+    })
+
+    if (!session) throw new NotFoundException('Sesión no encontrada')
+    if (!session.isCustom) {
+      throw new BadRequestException('Esta sesión no es personalizada')
+    }
+    if (!(await canViewTeam(this.prisma, userId, session.teamId))) {
+      throw new ForbiddenException('No tienes acceso')
+    }
+
+    const found = await this.prisma.customMetric.findMany({
+      where: { id: { in: session.customMetricIds } },
+      select: { id: true, name: true, type: true },
+    })
+    const byId = new Map(found.map((m) => [m.id, m]))
+    const metrics = session.customMetricIds
+      .map((id) => byId.get(id))
+      .filter((m): m is NonNullable<typeof m> => !!m)
+
+    const events = await this.prisma.customStatEvent.findMany({
+      where: { statSessionId: sessionId, voidedAt: null },
+      select: {
+        id: true,
+        metricId: true,
+        targetId: true,
+        targetType: true,
+        value: true,
+        made: true,
+        attempted: true,
+        period: true,
+        clockSeconds: true,
+        createdAt: true,
+      },
+      orderBy: { createdAt: 'desc' },
+    })
+
+    const snapshot: Record<
+      string,
+      Record<string, { value: number; made: number; attempted: number }>
+    > = {}
+
+    for (const e of events) {
+      if (!snapshot[e.targetId]) snapshot[e.targetId] = {}
+      if (!snapshot[e.targetId][e.metricId]) {
+        snapshot[e.targetId][e.metricId] = { value: 0, made: 0, attempted: 0 }
+      }
+      const cell = snapshot[e.targetId][e.metricId]
+      cell.value += e.value ?? 0
+      cell.made += e.made ?? 0
+      cell.attempted += e.attempted ?? 0
+    }
+
+    return {
+      session: {
+        id: session.id,
+        teamId: session.teamId,
+        label: session.label,
+        statDate: session.statDate,
+        type: session.type,
+        opponent: session.opponent,
+        closedAt: session.closedAt,
+        teamName: session.team?.name ?? '',
+        sport: session.team?.sport ?? null,
+        customMetricIds: session.customMetricIds,
+      },
+      metrics,
+      opponents: session.opponentPlayers,
+      events,
+      snapshot,
+    }
+  }
+
+
 }

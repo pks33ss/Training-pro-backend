@@ -1,7 +1,8 @@
 // backend/src/stat-sessions/dto/list-stat-sessions-query.dto.ts
 
-import { IsEnum, IsOptional, IsString } from 'class-validator'
+import { IsOptional, IsString, IsEnum, IsBoolean } from 'class-validator'
 import { StatSessionType } from '@prisma/client'
+import { Transform } from 'class-transformer'  
 
 export class ListStatSessionsQueryDto {
   @IsOptional()
@@ -24,4 +25,9 @@ export class ListStatSessionsQueryDto {
   @IsOptional()
   @IsString()
   trainingAggregatesOnly?: string // "true"
+
+@IsOptional()
+@Transform(({ value }) => value === 'true' || value === true)
+@IsBoolean()
+isCustom?: boolean
 }
