@@ -1150,6 +1150,29 @@ async closeCustomSession(userId: string, sessionId: string) {
   })
 }
 
+  async reopenCustomSession(userId: string, sessionId: string) {
+    const session = await this.prisma.statSession.findUnique({
+      where: { id: sessionId },
+      select: { id: true, teamId: true, isCustom: true, closedAt: true },
+    })
+    if (!session) throw new NotFoundException('Sesión no encontrada')
+    if (!session.isCustom) {
+      throw new BadRequestException('Esta sesión no es personalizada')
+    }
+    if (!session.closedAt) {
+      throw new BadRequestException('La sesión no está cerrada')
+    }
+    if (!(await canEditTeam(this.prisma, userId, session.teamId))) {
+      throw new ForbiddenException('No tienes permisos')
+    }
+    return this.prisma.statSession.update({
+      where: { id: sessionId },
+      data: { closedAt: null },
+      select: { id: true, closedAt: true },
+    })
+  }
+
+
   async deleteCustomSession(userId: string, sessionId: string) {
     const session = await this.prisma.statSession.findUnique({
       where: { id: sessionId },

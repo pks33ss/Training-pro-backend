@@ -218,6 +218,16 @@ async closeCustomSession(
   return this.service.closeCustomSession(req.user.id, sessionId)
 }
 
+  @Post('stat-sessions/:sessionId/reopen-custom')
+  @UseGuards(AuthGuard, LicenseGuard)
+  async reopenCustomSession(
+    @Request() req,
+    @Param('sessionId') sessionId: string,
+  ) {
+    return this.service.reopenCustomSession(req.user.id, sessionId)
+  }
+
+
   @Patch('stat-sessions/:sessionId/custom-metrics')
   @UseGuards(AuthGuard, LicenseGuard)
   async updateCustomMetrics(
