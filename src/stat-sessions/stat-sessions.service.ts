@@ -1172,6 +1172,178 @@ async closeCustomSession(userId: string, sessionId: string) {
     })
   }
 
+    async updateCustomRoster(
+    userId: string,
+    sessionId: string,
+    data: {
+      playerIds: string[]
+      opponents: {
+        id?: string
+        number: number
+        name?: string
+        position?: string
+      }[]
+      voidRemovedEvents?: boolean
+    },
+  ) {
+    const session = await this.prisma.statSession.findUnique({
+      where: { id: sessionId },
+      select: {
+        id: true,
+        teamId: true,
+        isCustom: true,
+        closedAt: true,
+        customRoster: true,
+        opponentPlayers: { select: { id: true, number: true } },
+        team: {
+          select: {
+            memberships: {
+              select: { userId: true, status: true },
+            },
+          },
+        },
+      },
+    })
+
+    if (!session) throw new NotFoundException('Sesión no encontrada')
+    if (!session.isCustom) {
+      throw new BadRequestException('Esta sesión no es personalizada')
+    }
+    if (session.closedAt) {
+      throw new ForbiddenException('La sesión está cerrada')
+    }
+    if (!(await canEditTeam(this.prisma, userId, session.teamId))) {
+      throw new ForbiddenException('No tienes permisos')
+    }
+
+    const activePlayerIds = session.team.memberships
+      .filter((m) => m.status === 'ACTIVE')
+      .map((m) => m.userId)
+
+    const playerIds = Array.from(new Set(data.playerIds ?? []))
+    if (playerIds.some((id) => !activePlayerIds.includes(id))) {
+      throw new BadRequestException(
+        'Alguna jugadora no pertenece al equipo o no está activa',
+      )
+    }
+
+    const opponents = data.opponents ?? []
+    if (opponents.length > 15) {
+      throw new BadRequestException('Máximo 15 rivales por sesión')
+    }
+    const numbers = opponents.map((o) => Math.trunc(Number(o.number)))
+    if (
+      numbers.some((n) => !Number.isFinite(n) || n < 1 || n > 999) ||
+      new Set(numbers).size !== numbers.length
+    ) {
+      throw new BadRequestException('Dorsales de rival no válidos o repetidos')
+    }
+    const existingIds = session.opponentPlayers.map((o) => o.id)
+    if (opponents.some((o) => o.id && !existingIds.includes(o.id))) {
+      throw new BadRequestException('Algún rival no pertenece a esta sesión')
+    }
+
+    const prevCfg = (session.customRoster ?? {}) as {
+      playerIds?: string[]
+    }
+    const prevPlayerIds = prevCfg.playerIds?.length
+      ? prevCfg.playerIds
+      : activePlayerIds
+    const removedPlayers = prevPlayerIds.filter((id) => !playerIds.includes(id))
+    const keptOppIds = opponents.filter((o) => o.id).map((o) => o.id as string)
+    const removedOppIds = existingIds.filter((id) => !keptOppIds.includes(id))
+
+    let affected = 0
+    if (removedPlayers.length > 0 || removedOppIds.length > 0) {
+      affected = await this.prisma.customStatEvent.count({
+        where: {
+          statSessionId: sessionId,
+          voidedAt: null,
+          OR: [
+            { targetType: 'PLAYER', targetId: { in: removedPlayers } },
+            { targetType: 'OPPONENT', targetId: { in: removedOppIds } },
+          ],
+        },
+      })
+      if (affected > 0 && !data.voidRemovedEvents) {
+        throw new BadRequestException({
+          code: 'ROSTER_HAS_EVENTS',
+          message: `Las jugadoras que quitas tienen ${affected} registros. Confirma su anulación para continuar.`,
+          affectedEvents: affected,
+        })
+      }
+    }
+
+    const updated = opponents.filter((o) => o.id)
+    const created = opponents.filter((o) => !o.id)
+
+    const result = await this.prisma.$transaction(async (tx) => {
+      if (affected > 0) {
+        await tx.customStatEvent.updateMany({
+          where: {
+            statSessionId: sessionId,
+            voidedAt: null,
+            OR: [
+              { targetType: 'PLAYER', targetId: { in: removedPlayers } },
+              { targetType: 'OPPONENT', targetId: { in: removedOppIds } },
+            ],
+          },
+          data: { voidedAt: new Date(), voidedById: userId },
+        })
+      }
+
+      // Fase 1: libera dorsales (borra quitados + numeración temporal negativa)
+      await tx.statSession.update({
+        where: { id: sessionId },
+        data: {
+          opponentPlayers: {
+            deleteMany: { id: { in: removedOppIds } },
+            update: updated.map((o, i) => ({
+              where: { id: o.id as string },
+              data: { number: -(i + 1) },
+            })),
+          },
+        },
+      })
+
+      // Fase 2: dorsales finales + altas
+      const withRows = await tx.statSession.update({
+        where: { id: sessionId },
+        data: {
+          opponentPlayers: {
+            update: updated.map((o) => ({
+              where: { id: o.id as string },
+              data: {
+                number: Math.trunc(Number(o.number)),
+                name: o.name?.trim() || null,
+                position: o.position?.trim() || null,
+              },
+            })),
+            create: created.map((o) => ({
+              number: Math.trunc(Number(o.number)),
+              name: o.name?.trim() || null,
+              position: o.position?.trim() || null,
+            })),
+          },
+        },
+        include: { opponentPlayers: { select: { id: true, number: true } } },
+      })
+
+      const byNumber = new Map(withRows.opponentPlayers.map((r) => [r.number, r.id]))
+      const opponentIds = opponents
+        .map((o) => o.id ?? byNumber.get(Math.trunc(Number(o.number))))
+        .filter((id): id is string => !!id)
+
+      await tx.statSession.update({
+        where: { id: sessionId },
+        data: { customRoster: { playerIds, opponentIds } },
+      })
+
+      return { id: sessionId, playerIds, opponentIds, voidedEvents: affected }
+    })
+
+    return result
+  }
 
   async deleteCustomSession(userId: string, sessionId: string) {
     const session = await this.prisma.statSession.findUnique({
@@ -1287,6 +1459,7 @@ async closeCustomSession(userId: string, sessionId: string) {
         isCustom: true,
         closedAt: true,
         customMetricIds: true,
+        customRoster: true,
         label: true,
         statDate: true,
         type: true,
@@ -1349,6 +1522,17 @@ async closeCustomSession(userId: string, sessionId: string) {
       cell.attempted += e.attempted ?? 0
     }
 
+    const rosterCfg = (session.customRoster ?? {}) as {
+      playerIds?: string[]
+      opponentIds?: string[]
+    }
+    const rank = new Map((rosterCfg.opponentIds ?? []).map((id, i) => [id, i]))
+    const opponents = [...session.opponentPlayers].sort(
+      (a, b) =>
+        (rank.get(a.id) ?? Number.MAX_SAFE_INTEGER) -
+          (rank.get(b.id) ?? Number.MAX_SAFE_INTEGER) || a.number - b.number,
+    )
+
     return {
       session: {
         id: session.id,
@@ -1363,7 +1547,11 @@ async closeCustomSession(userId: string, sessionId: string) {
         customMetricIds: session.customMetricIds,
       },
       metrics,
-      opponents: session.opponentPlayers,
+      opponents,
+      roster: {
+        playerIds: rosterCfg.playerIds ?? [],
+        opponentIds: rosterCfg.opponentIds ?? [],
+      },
       events,
       snapshot,
     }

@@ -1265,6 +1265,7 @@ model StatSession {
  // ── NUEVO: Sesiones personalizadas ──────────────────────
   isCustom        Boolean  @default(false)
   customMetricIds String[] @default([])
+    customRoster    Json?
 
 
   // ── Reloj / periodo (desacoplado de LiveStream) ────────
