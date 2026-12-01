@@ -238,5 +238,13 @@ async getCustomSnapshot(
   return this.service.getCustomSnapshot(req.user.id, sessionId)
 }
 
+  @Delete('stat-sessions/:sessionId/custom')
+  @UseGuards(AuthGuard, LicenseGuard)
+  async deleteCustomSession(
+    @Request() req,
+    @Param('sessionId') sessionId: string,
+  ) {
+    return this.service.deleteCustomSession(req.user.id, sessionId)
+  }
 
 }

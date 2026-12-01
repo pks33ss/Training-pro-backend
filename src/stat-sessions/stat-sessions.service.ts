@@ -1150,6 +1150,25 @@ async closeCustomSession(userId: string, sessionId: string) {
   })
 }
 
+  async deleteCustomSession(userId: string, sessionId: string) {
+    const session = await this.prisma.statSession.findUnique({
+      where: { id: sessionId },
+      select: { id: true, teamId: true, isCustom: true },
+    })
+
+    if (!session) throw new NotFoundException('Sesión no encontrada')
+    if (!session.isCustom) {
+      throw new BadRequestException('Esta sesión no es personalizada')
+    }
+    if (!(await canEditTeam(this.prisma, userId, session.teamId))) {
+      throw new ForbiddenException('No tienes permisos')
+    }
+
+    // Los CustomStatEvent, OpponentPlayer, etc. se borran en cascada (FK).
+    await this.prisma.statSession.delete({ where: { id: sessionId } })
+    return { deleted: true, id: sessionId }
+  }
+
   async updateSessionMetrics(
     userId: string,
     sessionId: string,
