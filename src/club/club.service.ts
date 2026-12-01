@@ -1387,11 +1387,11 @@ async findClubPlayers(userId: string, clubId: string) {
         const hasTeams = Array.isArray(assignment.teamIds) && assignment.teamIds.length > 0
         const scope = assignment.scope || (hasTeams ? 'TEAMS' : 'ALL')
 
-        await tx.clubMemberRole.create({
-          data: {
-            clubMemberId,
-            roleId: roleRef.id,
-            scope: scope,
+     await tx.clubMemberRole.create({
+       data: {
+         clubMemberId: txClubMemberId,
+         roleId: roleRef.id,
+         scope: scope,
             ...(hasTeams
               ? { teamScopes: { create: assignment.teamIds!.map(tId => ({ teamId: tId })) } }
               : {}),
@@ -1472,8 +1472,8 @@ async findClubPlayers(userId: string, clubId: string) {
 
       return {
         joinedTeamIds: Array.from(desiredRolesByTeam.keys()),
-        result: await tx.clubMember.findUniqueOrThrow({
-          where: { id: clubMemberId },
+     result: await tx.clubMember.findUniqueOrThrow({
+       where: { id: txClubMemberId },
           include: {
             user: { select: { id: true, name: true, lastName: true, email: true } },
             roleRef: { select: { id: true, name: true } },
