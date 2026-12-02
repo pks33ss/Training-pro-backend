@@ -109,6 +109,114 @@ const visibleTeamKeys = buildVisibleKeys(
         visibleTeamKeys,
         payload.sport.data as any,
       )
+      // ── Rendimiento por rival (nuestros stats contra cada oponente) ──
+      const byOpponentMap = new Map<string, any>()
+      for (const m of matches as any[]) {
+        const opp = m.opponent || 'Desconocido'
+        if (!byOpponentMap.has(opp)) {
+          byOpponentMap.set(opp, {
+            opponent: opp,
+            matches: 0,
+            wins: 0,
+            losses: 0,
+            draws: 0,
+            winRate: 0,
+            points: 0,
+            opponentPoints: 0,
+            pointsPerMatch: 0,
+            opponentPointsPerMatch: 0,
+            rebounds: 0,
+            reboundsOff: 0,
+            reboundsDef: 0,
+            assists: 0,
+            steals: 0,
+            blocks: 0,
+            turnovers: 0,
+            fouls: 0,
+            blocksAgainst: 0,
+            foulsDrawn: 0,
+            plusMinus: 0,
+            valuation: 0,
+            twoPointersMade: 0,
+            twoPointersAttempted: 0,
+            twoPointersPct: 0,
+            fieldGoalsMade: 0,
+            fieldGoalsAttempted: 0,
+            fieldGoalPct: 0,
+            threePointersMade: 0,
+            threePointersAttempted: 0,
+            threePointPct: 0,
+            freeThrowsMade: 0,
+            freeThrowsAttempted: 0,
+            freeThrowPct: 0,
+          })
+        }
+        const acc = byOpponentMap.get(opp)
+        acc.matches++
+        if (m.teamScore != null && m.opponentScore != null) {
+          if (m.teamScore > m.opponentScore) acc.wins++
+          else if (m.teamScore < m.opponentScore) acc.losses++
+          else acc.draws++
+        }
+        acc.points += m.teamScore ?? 0
+        acc.opponentPoints += m.opponentScore ?? 0
+
+        for (const ps of m.playerStats || []) {
+          acc.rebounds += ps.rebounds ?? 0
+          acc.reboundsOff += ps.reboundsOff ?? 0
+          acc.reboundsDef += ps.reboundsDef ?? 0
+          acc.assists += ps.assists ?? 0
+          acc.steals += ps.steals ?? 0
+          acc.blocks += ps.blocks ?? 0
+          acc.turnovers += ps.turnovers ?? 0
+          acc.fouls += ps.fouls ?? 0
+          acc.blocksAgainst += ps.blocksAgainst ?? 0
+          acc.foulsDrawn += ps.foulsDrawn ?? 0
+          acc.plusMinus += ps.plusMinus ?? 0
+          acc.twoPointersMade += ps.twoPointersMade ?? 0
+          acc.twoPointersAttempted += ps.twoPointersAttempted ?? 0
+          acc.fieldGoalsMade += ps.fieldGoalsMade ?? 0
+          acc.fieldGoalsAttempted += ps.fieldGoalsAttempted ?? 0
+          acc.threePointersMade += ps.threePointersMade ?? 0
+          acc.threePointersAttempted += ps.threePointersAttempted ?? 0
+          acc.freeThrowsMade += ps.freeThrowsMade ?? 0
+          acc.freeThrowsAttempted += ps.freeThrowsAttempted ?? 0
+        }
+      }
+
+      const byOpponent = Array.from(byOpponentMap.values())
+        .map((acc) => {
+          const m = acc.matches
+          acc.winRate = m > 0 ? Math.round((acc.wins / m) * 1000) / 10 : 0
+          acc.pointsPerMatch = m > 0 ? Math.round((acc.points / m) * 10) / 10 : 0
+          acc.opponentPointsPerMatch =
+            m > 0 ? Math.round((acc.opponentPoints / m) * 10) / 10 : 0
+          acc.twoPointersPct = pct(acc.twoPointersMade, acc.twoPointersAttempted)
+          acc.fieldGoalPct = pct(acc.fieldGoalsMade, acc.fieldGoalsAttempted)
+          acc.threePointPct = pct(acc.threePointersMade, acc.threePointersAttempted)
+          acc.freeThrowPct = pct(acc.freeThrowsMade, acc.freeThrowsAttempted)
+          acc.valuation = computeValuation({
+            points: acc.points,
+            rebounds: acc.rebounds,
+            assists: acc.assists,
+            steals: acc.steals,
+            blocks: acc.blocks,
+            foulsDrawn: acc.foulsDrawn,
+            fieldGoalsMade: acc.fieldGoalsMade,
+            fieldGoalsAttempted: acc.fieldGoalsAttempted,
+            threePointersMade: acc.threePointersMade,
+            threePointersAttempted: acc.threePointersAttempted,
+            freeThrowsMade: acc.freeThrowsMade,
+            freeThrowsAttempted: acc.freeThrowsAttempted,
+            turnovers: acc.turnovers,
+            blocksAgainst: acc.blocksAgainst,
+            fouls: acc.fouls,
+          })
+          return acc
+        })
+        .sort((a, b) => b.matches - a.matches)
+
+      ;(payload.sport.data as any).byOpponent = byOpponent
 
       return {
         ...payload,

@@ -437,126 +437,198 @@ export class TeamService {
     })
   }
 
-  async getOpponentPlayers(
-    userId: string,
-    teamId: string,
-    query: {
-      season?: string
-      from?: string
-      to?: string
-      matchIds?: string
-    } = {},
-  ) {
-    const team = await this.prisma.team.findUnique({
-      where: { id: teamId },
-      select: { id: true },
-    })
-    if (!team) throw new NotFoundException('Equipo no encontrado')
-    if (!(await canViewTeam(this.prisma, userId, teamId))) {
-      throw new ForbiddenException('No tienes acceso a este equipo')
-    }
-
-    const matchWhere: any = {
-      teamId,
-      status: 'FINISHED',
-    }
-    if (query.season) matchWhere.season = query.season
-    if (query.from || query.to) {
-      matchWhere.date = {}
-      if (query.from) matchWhere.date.gte = new Date(query.from)
-      if (query.to) {
-        const t = new Date(query.to)
-        t.setUTCHours(23, 59, 59, 999)
-        matchWhere.date.lte = t
-      }
-    }
-    if (query.matchIds) {
-      const ids = query.matchIds
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean)
-      if (ids.length > 0) matchWhere.id = { in: ids }
-    }
-
-    const matches = await this.prisma.match.findMany({
-      where: matchWhere,
-      select: {
-        id: true,
-        opponentScore: true,
-      },
-    })
-
-    const matchesCount = matches.length
-    const totalOpponentScore = matches.reduce(
-      (acc, m) => acc + (m.opponentScore ?? 0),
-      0,
-    )
-
-    const rows = await this.prisma.matchOpponentPlayer.findMany({
-      where: { match: matchWhere },
-      include: { stats: true },
-    })
-
-    const total = {
-      matchesCount,
-      minutes: 0,
-      seconds: 0,
-      points: totalOpponentScore,
-      rebounds: 0,
-      reboundsOff: 0,
-      reboundsDef: 0,
-      assists: 0,
-      steals: 0,
-      blocks: 0,
-      turnovers: 0,
-      fouls: 0,
-      fieldGoalsMade: 0,
-      fieldGoalsAttempted: 0,
-      threePointersMade: 0,
-      threePointersAttempted: 0,
-      freeThrowsMade: 0,
-      freeThrowsAttempted: 0,
-      blocksAgainst: 0,
-      foulsDrawn: 0,
-      plusMinus: 0,
-    }
-
-    for (const row of rows) {
-      const s = row.stats
-      if (!s) continue
-      total.minutes += s.minutes ?? 0
-      total.seconds += s.seconds ?? 0
-      total.rebounds += s.rebounds
-      total.reboundsOff += s.reboundsOff
-      total.reboundsDef += s.reboundsDef
-      total.assists += s.assists
-      total.steals += s.steals
-      total.blocks += s.blocks
-      total.turnovers += s.turnovers
-      total.fouls += s.fouls
-      total.fieldGoalsMade += s.fieldGoalsMade
-      total.fieldGoalsAttempted += s.fieldGoalsAttempted
-      total.threePointersMade += s.threePointersMade
-      total.threePointersAttempted += s.threePointersAttempted
-      total.freeThrowsMade += s.freeThrowsMade
-      total.freeThrowsAttempted += s.freeThrowsAttempted
-      total.blocksAgainst += s.blocksAgainst
-      total.foulsDrawn += s.foulsDrawn
-      total.plusMinus += s.plusMinus ?? 0
-    }
-
-    total.minutes += Math.floor(total.seconds / 60)
-    total.seconds = total.seconds % 60
-
-    return [
-      {
-        id: 'opponent-total',
-        userId: null,
-        number: 0,
-        name: 'Rival',
-        position: null,
-        stats: total,
-      },
-    ]
+async getOpponentPlayers(
+  userId: string,
+  teamId: string,
+  query: {
+    season?: string
+    from?: string
+    to?: string
+    matchIds?: string
+  } = {},
+) {
+  const team = await this.prisma.team.findUnique({
+    where: { id: teamId },
+    select: { id: true },
+  })
+  if (!team) throw new NotFoundException('Equipo no encontrado')
+  if (!(await canViewTeam(this.prisma, userId, teamId))) {
+    throw new ForbiddenException('No tienes acceso a este equipo')
   }
+
+  const matchWhere: any = {
+    teamId,
+    status: 'FINISHED',
+  }
+  if (query.season) matchWhere.season = query.season
+  if (query.from || query.to) {
+    matchWhere.date = {}
+    if (query.from) matchWhere.date.gte = new Date(query.from)
+    if (query.to) {
+      const t = new Date(query.to)
+      t.setUTCHours(23, 59, 59, 999)
+      matchWhere.date.lte = t
+    }
+  }
+  if (query.matchIds) {
+    const ids = query.matchIds
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+    if (ids.length > 0) matchWhere.id = { in: ids }
+  }
+
+  // Obtener partidos con su rival
+  const matches = await this.prisma.match.findMany({
+    where: matchWhere,
+    select: {
+      id: true,
+      opponent: true,
+      opponentScore: true,
+    },
+  })
+
+  // Obtener jugadores rivales de esos partidos
+  const rows = await this.prisma.matchOpponentPlayer.findMany({
+    where: { match: matchWhere },
+    include: { stats: true },
+  })
+
+  // Agrupar por rival
+  const byOpponent = new Map<
+    string,
+    {
+      matches: Set<string>
+      opponentScore: number
+      minutes: number
+      seconds: number
+      points: number
+      rebounds: number
+      reboundsOff: number
+      reboundsDef: number
+      assists: number
+      steals: number
+      blocks: number
+      turnovers: number
+      fouls: number
+      fieldGoalsMade: number
+      fieldGoalsAttempted: number
+      threePointersMade: number
+      threePointersAttempted: number
+      freeThrowsMade: number
+      freeThrowsAttempted: number
+      blocksAgainst: number
+      foulsDrawn: number
+      plusMinus: number
+    }
+  >()
+
+  // Inicializar acumuladores por rival
+  for (const m of matches) {
+    const opp = m.opponent || 'Desconocido'
+    if (!byOpponent.has(opp)) {
+      byOpponent.set(opp, {
+        matches: new Set(),
+        opponentScore: 0,
+        minutes: 0,
+        seconds: 0,
+        points: 0,
+        rebounds: 0,
+        reboundsOff: 0,
+        reboundsDef: 0,
+        assists: 0,
+        steals: 0,
+        blocks: 0,
+        turnovers: 0,
+        fouls: 0,
+        fieldGoalsMade: 0,
+        fieldGoalsAttempted: 0,
+        threePointersMade: 0,
+        threePointersAttempted: 0,
+        freeThrowsMade: 0,
+        freeThrowsAttempted: 0,
+        blocksAgainst: 0,
+        foulsDrawn: 0,
+        plusMinus: 0,
+      })
+    }
+    const acc = byOpponent.get(opp)!
+    acc.matches.add(m.id)
+    acc.opponentScore += m.opponentScore ?? 0
+  }
+
+  // Sumar stats de jugadores rivales
+  for (const row of rows) {
+    const match = matches.find((m) => m.id === row.matchId)
+    if (!match) continue
+    const opp = match.opponent || 'Desconocido'
+    const acc = byOpponent.get(opp)
+    if (!acc) continue
+
+    const s = row.stats
+    if (!s) continue
+
+    acc.minutes += s.minutes ?? 0
+    acc.seconds += s.seconds ?? 0
+    acc.rebounds += s.rebounds
+    acc.reboundsOff += s.reboundsOff
+    acc.reboundsDef += s.reboundsDef
+    acc.assists += s.assists
+    acc.steals += s.steals
+    acc.blocks += s.blocks
+    acc.turnovers += s.turnovers
+    acc.fouls += s.fouls
+    acc.fieldGoalsMade += s.fieldGoalsMade
+    acc.fieldGoalsAttempted += s.fieldGoalsAttempted
+    acc.threePointersMade += s.threePointersMade
+    acc.threePointersAttempted += s.threePointersAttempted
+    acc.freeThrowsMade += s.freeThrowsMade
+    acc.freeThrowsAttempted += s.freeThrowsAttempted
+    acc.blocksAgainst += s.blocksAgainst
+    acc.foulsDrawn += s.foulsDrawn
+    acc.plusMinus += s.plusMinus ?? 0
+  }
+
+  // Convertir a array
+  const result = Array.from(byOpponent.entries()).map(([name, acc]) => {
+    const matchesCount = acc.matches.size
+    acc.minutes += Math.floor(acc.seconds / 60)
+    acc.seconds = acc.seconds % 60
+    return {
+      id: `opp-${name}`,
+      userId: null,
+      number: 0,
+      name,
+      position: null,
+      stats: {
+        matchesCount,
+        minutes: acc.minutes,
+        seconds: acc.seconds,
+        points: acc.opponentScore,
+        rebounds: acc.rebounds,
+        reboundsOff: acc.reboundsOff,
+        reboundsDef: acc.reboundsDef,
+        assists: acc.assists,
+        steals: acc.steals,
+        blocks: acc.blocks,
+        turnovers: acc.turnovers,
+        fouls: acc.fouls,
+        fieldGoalsMade: acc.fieldGoalsMade,
+        fieldGoalsAttempted: acc.fieldGoalsAttempted,
+        threePointersMade: acc.threePointersMade,
+        threePointersAttempted: acc.threePointersAttempted,
+        freeThrowsMade: acc.freeThrowsMade,
+        freeThrowsAttempted: acc.freeThrowsAttempted,
+        blocksAgainst: acc.blocksAgainst,
+        foulsDrawn: acc.foulsDrawn,
+        plusMinus: acc.plusMinus,
+      },
+    }
+  })
+
+  // Ordenar por puntos (descendente)
+  result.sort((a, b) => b.stats.points - a.stats.points)
+
+  return result
+}
 }
