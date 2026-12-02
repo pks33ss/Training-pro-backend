@@ -2,10 +2,12 @@ import {
   Injectable,
   NotFoundException,
   BadRequestException,
+  ForbiddenException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateLibraryExerciseDto } from './dto/create-library-exercise.dto';
 import { UpdateLibraryExerciseDto } from './dto/update-library-exercise.dto';
+import { MediaType } from '@prisma/client'
 
 const MAX_LIBRARY_EXERCISES = 500;
 
@@ -30,6 +32,8 @@ export class LibraryService {
     }
     return out;
   }
+
+
 
   // ============================================
   // CRUD
@@ -60,31 +64,35 @@ export class LibraryService {
     });
   }
 
-  async findAll(
-    userId: string,
-    filters: { q?: string; category?: string; difficulty?: string; tag?: string },
-  ) {
-    const where: any = { ownerId: userId };
-
-    if (filters.q && filters.q.trim()) {
-      where.name = { contains: filters.q.trim(), mode: 'insensitive' };
-    }
-    if (filters.category && filters.category.trim()) {
-      where.category = filters.category.trim();
-    }
-    if (filters.difficulty && filters.difficulty.trim()) {
-      where.difficulty = filters.difficulty.trim();
-    }
-    if (filters.tag && filters.tag.trim()) {
-      where.tags = { has: filters.tag.trim().toLowerCase() };
-    }
-
-    return this.prisma.libraryExercise.findMany({
-      where,
-      include: { media: true },
-      orderBy: { createdAt: 'desc' },
-    });
+async findAll(userId: string, filters: { q?: string; category?: string; difficulty?: string; tag?: string }) {
+  const where: any = { ownerId: userId }
+  if (filters.q) {
+    where.OR = [
+      { name: { contains: filters.q, mode: 'insensitive' } },
+      { description: { contains: filters.q, mode: 'insensitive' } },
+    ]
   }
+  if (filters.category) where.category = filters.category
+  if (filters.difficulty) where.difficulty = filters.difficulty
+  if (filters.tag) where.tags = { has: filters.tag }
+
+  const exercises = await this.prisma.libraryExercise.findMany({
+    where,
+    include: {
+      media: true,
+      shares: {
+        select: { id: true, sharedWithUserId: true, sharedWith: { select: { id: true, name: true, lastName: true } } },
+      },
+    },
+    orderBy: { createdAt: 'desc' },
+  })
+
+  return exercises.map((ex) => ({
+    ...ex,
+    sharedCount: ex.shares.length,
+    sharedWith: ex.shares.map((s) => s.sharedWith),
+  }))
+}
 
   async findOne(userId: string, id: string) {
     const exercise = await this.prisma.libraryExercise.findFirst({
@@ -126,30 +134,48 @@ export class LibraryService {
   // MEDIA
   // ============================================
 
-  async addMedia(
-    userId: string,
-    exerciseId: string,
-    url: string,
-    type: 'IMAGE' | 'VIDEO' | 'LINK',
-    title?: string,
-    description?: string,
-    tacticalData?: any, 
-  ) {
-    await this.ensureOwnership(userId, exerciseId);
+async addMedia(
+  userId: string,
+  exerciseId: string,
+  url: string,
+  type: MediaType,
+  title?: string,
+  description?: string,
+  tacticalData?: any,
+) {
+  const exercise = await this.prisma.libraryExercise.findUnique({
+    where: { id: exerciseId },
+    select: { id: true, ownerId: true },
+  })
 
+  if (!exercise) throw new NotFoundException('Ejercicio no encontrado')
+    if (exercise.ownerId !== userId) {
+      throw new ForbiddenException('No eres el propietario de este ejercicio')
+    }
+    const ALLOWED_TYPES: MediaType[] = [
+      'IMAGE', 'VIDEO', 'LINK', 'PDF', 'DOCUMENT', 'AUDIO', 'FILE',
+    ]
+    if (!ALLOWED_TYPES.includes(type)) {
+      throw new BadRequestException('Tipo de archivo no permitido')
+    }
+    if (type !== 'LINK' && url.startsWith('data:')) {
+      const base64 = url.slice(url.indexOf(',') + 1)
+      const bytes = Math.floor((base64.length * 3) / 4)
+      if (bytes > 10 * 1024 * 1024) {
+        throw new BadRequestException('El archivo supera el límite de 10 MB')
+      }
+    }
     return this.prisma.libraryMedia.create({
-      data: {
-        url,
-        type,
-        title,
-        description,
-        libraryExerciseId: exerciseId,
-        ...(tacticalData !== undefined && {
-          tacticalData: tacticalData as any,
-        }),
-      },
-    });
-  }
+    data: {
+      url,
+      type,
+      title,
+      description,
+      libraryExerciseId: exerciseId,
+      tacticalData,
+    },
+  })
+}
 
   async removeMedia(userId: string, mediaId: string) {
     const media = await this.prisma.libraryMedia.findFirst({
@@ -165,6 +191,147 @@ export class LibraryService {
 
     return this.prisma.libraryMedia.delete({ where: { id: mediaId } });
   }
+
+  // ── Compartir ────────────────────────────────────────────
+async shareExercise(userId: string, exerciseId: string, targetUserIds: string[]) {
+  const exercise = await this.prisma.libraryExercise.findUnique({
+    where: { id: exerciseId },
+    select: { id: true, ownerId: true },
+  })
+  if (!exercise) throw new NotFoundException('Ejercicio no encontrado')
+  if (exercise.ownerId !== userId) {
+    throw new ForbiddenException('No eres el propietario de este ejercicio')
+  }
+
+  const cleanIds = Array.from(new Set((targetUserIds ?? []).filter((id) => id && id !== userId)))
+
+  // Validar que todos son miembros del MISMO club que el owner (o dejarlo abierto: solo usuarios existentes)
+  const validUsers = await this.prisma.user.findMany({
+    where: { id: { in: cleanIds }, deletedAt: null },
+    select: { id: true },
+  })
+  const validIds = validUsers.map((u) => u.id)
+
+  await this.prisma.libraryExerciseShare.createMany({
+    data: validIds.map((targetId) => ({
+      exerciseId,
+      sharedById: userId,
+      sharedWithUserId: targetId,
+    })),
+    skipDuplicates: true,
+  })
+
+  // Eliminar los que se quitaron (los que tenía antes y ya no están en la lista)
+  await this.prisma.libraryExerciseShare.deleteMany({
+    where: {
+      exerciseId,
+      sharedWithUserId: { notIn: validIds },
+    },
+  })
+
+  return this.prisma.libraryExerciseShare.findMany({
+    where: { exerciseId },
+    include: { sharedWith: { select: { id: true, name: true, lastName: true } } },
+  })
+}
+
+async getShares(userId: string, exerciseId: string) {
+  const exercise = await this.prisma.libraryExercise.findUnique({
+    where: { id: exerciseId },
+    select: { id: true, ownerId: true },
+  })
+  if (!exercise) throw new NotFoundException('Ejercicio no encontrado')
+  if (exercise.ownerId !== userId) {
+    throw new ForbiddenException('No eres el propietario de este ejercicio')
+  }
+  return this.prisma.libraryExerciseShare.findMany({
+    where: { exerciseId },
+    include: { sharedWith: { select: { id: true, name: true, lastName: true } } },
+    orderBy: { createdAt: 'asc' },
+  })
+}
+
+// ── Compartidos conmigo (referencia viva) ────────────────
+async findSharedWithMe(userId: string) {
+  const shares = await this.prisma.libraryExerciseShare.findMany({
+    where: { sharedWithUserId: userId },
+    include: {
+      exercise: { include: { media: true } },
+      sharedBy: { select: { id: true, name: true, lastName: true } },
+    },
+    orderBy: { createdAt: 'desc' },
+  })
+
+  return shares.map((s) => ({
+    ...s.exercise,
+    _share: {
+      shareId: s.id,
+      sharedBy: s.sharedBy,
+      sharedAt: s.createdAt,
+    },
+  }))
+}
+
+// ── Copiar a mi biblioteca (desvincula) ──────────────────
+async copyToOwnLibrary(userId: string, exerciseId: string) {
+  const source = await this.prisma.libraryExercise.findUnique({
+    where: { id: exerciseId },
+    include: { media: true },
+  })
+  if (!source) throw new NotFoundException('Ejercicio no encontrado')
+
+  // Solo puede copiar si es suyo o se lo han compartido
+  const isOwner = source.ownerId === userId
+  const share = isOwner
+    ? null
+    : await this.prisma.libraryExerciseShare.findFirst({
+        where: { exerciseId, sharedWithUserId: userId },
+      })
+  if (!isOwner && !share) {
+    throw new ForbiddenException('No tienes acceso a este ejercicio')
+  }
+
+      const count = await this.prisma.libraryExercise.count({
+      where: { ownerId: userId },
+    })
+    if (count >= MAX_LIBRARY_EXERCISES) {
+      throw new BadRequestException(
+        `Has alcanzado el límite de ${MAX_LIBRARY_EXERCISES} ejercicios en tu biblioteca`,
+      )
+    }
+
+  const created = await this.prisma.$transaction(async (tx) => {
+    const newExercise = await tx.libraryExercise.create({
+      data: {
+        ownerId: userId,
+        name: source.name,
+        description: source.description,
+        category: source.category,
+        tags: source.tags,
+        duration: source.duration,
+        difficulty: source.difficulty,
+      },
+    })
+    if (source.media.length > 0) {
+      await tx.libraryMedia.createMany({
+        data: source.media.map((m) => ({
+          url: m.url,
+          type: m.type,
+          title: m.title,
+          description: m.description,
+          tacticalData: m.tacticalData ?? undefined,
+          libraryExerciseId: newExercise.id,
+        })),
+      })
+    }
+    return tx.libraryExercise.findUniqueOrThrow({
+      where: { id: newExercise.id },
+      include: { media: true },
+    })
+  })
+
+  return created
+}
 
   // ============================================
   // AUX
