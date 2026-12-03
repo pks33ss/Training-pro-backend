@@ -1,4 +1,14 @@
-import { Controller, Get, Post, Delete, Body, Param, Request, UseGuards } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Delete,
+  Body,
+  Param,
+  Query,
+  Request,
+  UseGuards,
+} from '@nestjs/common'
 import { AttendanceService } from './attendance.service';
 import { UpdateAttendanceDto, BulkAttendanceDto } from './dto/update-attendance.dto';
 import { AuthGuard } from '../auth/auth.guard';
@@ -22,7 +32,6 @@ export class AttendanceController {
     return this.attendanceService.getSessionStats(req.user.id, sessionId);
   }
 
-  // ✅ Cambiado: playerId → userId en las rutas
   @Post('session/:sessionId/user/:userId')
   upsertAttendance(
     @Request() req,
@@ -61,7 +70,6 @@ export class AttendanceController {
   // HISTORIAL POR JUGADOR
   // ============================================
 
-  // ✅ Cambiado: /player/:playerId → /user/:userId
   @Get('user/:userId')
   getUserAttendance(@Request() req, @Param('userId') targetUserId: string) {
     return this.attendanceService.getUserAttendance(req.user.id, targetUserId);
@@ -77,7 +85,15 @@ export class AttendanceController {
   // ============================================
 
   @Get('team/:teamId/stats')
-  getTeamStats(@Request() req, @Param('teamId') teamId: string) {
-    return this.attendanceService.getTeamStats(req.user.id, teamId);
+  getTeamStats(
+    @Request() req,
+    @Param('teamId') teamId: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    return this.attendanceService.getTeamStats(req.user.id, teamId, {
+      from,
+      to,
+    })
   }
 }

@@ -240,7 +240,11 @@ export class AttendanceService {
   // ESTADÍSTICAS DE ASISTENCIA POR EQUIPO
   // ============================================
 
-  async getTeamStats(userId: string, teamId: string) {
+  async getTeamStats(
+    userId: string,
+    teamId: string,
+    range: { from?: string; to?: string } = {},
+  ) {
     const team = await this.prisma.team.findUnique({
       where: { id: teamId },
       include: { club: true },
@@ -253,7 +257,16 @@ export class AttendanceService {
     if (!(await canViewTeam(this.prisma, userId, teamId))) {
       throw new ForbiddenException('No tienes acceso a este equipo');
     }
-
+const sessionWhere: any = { teamId }
+if (range.from || range.to) {
+  sessionWhere.date = {}
+  if (range.from) sessionWhere.date.gte = new Date(range.from)
+  if (range.to) {
+    const to = new Date(range.to)
+    to.setUTCHours(23, 59, 59, 999)
+    sessionWhere.date.lte = to
+  }
+}
     const memberships = await this.prisma.teamMembership.findMany({
       where: {
         teamId,
@@ -276,9 +289,9 @@ export class AttendanceService {
 
     const playersStats = await Promise.all(
       memberships.map(async (m) => {
-        const attendances = await this.prisma.attendance.findMany({
-          where: { userId: m.user.id },
-        });
+    const attendances = await this.prisma.attendance.findMany({
+      where: { userId: m.user.id, session: sessionWhere },
+    });
 
         const total = attendances.length;
         const present = attendances.filter(a => a.status === 'PRESENT').length;
@@ -308,17 +321,15 @@ export class AttendanceService {
       })
     );
 
-    const totalSessions = await this.prisma.session.count({
-      where: { teamId },
-    });
+const totalSessions = await this.prisma.session.count({
+  where: sessionWhere,
+});
 
-    const allAttendances = await this.prisma.attendance.findMany({
-      where: {
-        session: {
-          teamId: teamId,
-        },
-      },
-    });
+const allAttendances = await this.prisma.attendance.findMany({
+  where: {
+    session: sessionWhere,
+  },
+});
 
     const totalAttendances = allAttendances.length;
     const totalPresent = allAttendances.filter(a => a.status === 'PRESENT').length;
