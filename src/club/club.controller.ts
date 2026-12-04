@@ -9,6 +9,7 @@ import {
   Request,
   UseGuards,
   ForbiddenException,
+  Query, 
 } from '@nestjs/common';
 import {
   ApiTags,
@@ -212,12 +213,19 @@ export class ClubController {
     );
   }
  @Get(':clubId/players')
-  @ApiOperation({ summary: 'Listar todos los jugadores del club' })
-  @ApiResponse({ status: 200, description: 'Lista de jugadores' })
-  @ApiResponse({ status: 403, description: 'Sin permisos' })
-   findClubPlayers(@Request() req, @Param('clubId') clubId: string) {
-    return this.clubService.findClubPlayers(req.user.id, clubId);
-  }
+findClubPlayers(
+  @Request() req,
+  @Param('clubId') clubId: string,
+  @Query('page') page = '1',
+  @Query('limit') limit = '50',
+) {
+  return this.clubService.findClubPlayers(
+    req.user.id,
+    clubId,
+    parseInt(page, 10),
+    parseInt(limit, 10),
+  )
+}
   @Post(':id/upload-logo')
   @ApiOperation({ summary: 'Subir logo del club (base64)' })
   @RequirePermission('club_branding', 'edit', { clubIdFrom: { param: 'id' } })

@@ -747,13 +747,19 @@ export class ClubService {
         for (const [tId, roleIds] of desiredRolesByTeam.entries()) {
           const existing = currentMemberships.find(m => m.teamId === tId);
           if (!existing) {
-            await tx.teamMembership.create({
+            const newMembership = await tx.teamMembership.create({
               data: {
                 userId: member.userId,
                 teamId: tId,
                 status: 'ACTIVE',
-                roles: { create: Array.from(roleIds).map(id => ({ roleId: id })) },
               },
+            });
+
+            await tx.membershipRole.createMany({
+              data: Array.from(roleIds).map((roleId) => ({
+                membershipId: newMembership.id,
+                roleId,
+              })),
             });
           } else {
             await tx.teamMembership.update({
@@ -761,13 +767,21 @@ export class ClubService {
               data: {
                 status: 'ACTIVE',
                 leftAt: null,
-                roles: {
-                  deleteMany: {},
-                  create: Array.from(roleIds).map(id => ({ roleId: id })),
-                },
               },
             });
+
+            await tx.membershipRole.deleteMany({
+              where: { membershipId: existing.id },
+            });
+
+            await tx.membershipRole.createMany({
+              data: Array.from(roleIds).map((roleId) => ({
+                membershipId: existing.id,
+                roleId,
+              })),
+            });
           }
+
         }
       }
 
@@ -1122,71 +1136,85 @@ export class ClubService {
     });
   }
 
-async findClubPlayers(userId: string, clubId: string) {
+async findClubPlayers(userId: string, clubId: string, page = 1, limit = 50) {
+  // 1. Permisos
   if (!(await isSuperAdmin(this.prisma, userId))) {
-    const isActive = await isActiveClubMember(this.prisma, userId, clubId);
+    const isActive = await isActiveClubMember(this.prisma, userId, clubId)
     if (!isActive) {
-      throw new ForbiddenException('No tienes acceso a este club');
+      throw new ForbiddenException('No tienes acceso a este club')
     }
   }
 
-  // ✅ NUEVO — Deporte restringido para licencia BETA
-  const viewerLicenseSport = await getViewerLicenseSport(this.prisma, userId);
+  // 2. Licencia de deporte (BETA)
+  const viewerLicenseSport = await getViewerLicenseSport(this.prisma, userId)
 
   const teamFilter = {
     clubId,
     ...(viewerLicenseSport ? { sport: viewerLicenseSport } : {}),
-  };
+  }
 
-  const players = await this.prisma.user.findMany({
-    where: {
-      memberships: {
-        some: {
-          roles: { some: { roleRef: { name: 'PLAYER' } } },
-          status: 'ACTIVE',
-          team: teamFilter,
-        },
+  const where = {
+    memberships: {
+      some: {
+        roles: { some: { roleRef: { name: 'PLAYER' } } },
+        status: 'ACTIVE' as const,
+        team: teamFilter,
       },
     },
-    select: {
-      id: true,
-      username: true,
-      name: true,
-      lastName: true,
-      avatar: true,
-      profilePhoto: true, 
-      bio: true,
-      isGhost: true,
-      memberships: {
-        where: {
-          roles: { some: { roleRef: { name: 'PLAYER' } } },
-          status: 'ACTIVE',
-          team: teamFilter,
-        },
-        include: {
-          team: {
-            select: {
-              id: true,
-              name: true,
-              sport: true,
-              category: true,
-            },
+  }
+
+  // 3. Paginación
+  const [players, total] = await Promise.all([
+    this.prisma.user.findMany({
+      where,
+      skip: (page - 1) * limit,
+      take: limit,
+      select: {
+        id: true,
+        username: true,
+        name: true,
+        lastName: true,
+        avatar: true,
+        profilePhoto: true,
+        isGhost: true,
+        // ❌ He quitado bio porque no se usa en la lista
+        memberships: {
+          where: {
+            roles: { some: { roleRef: { name: 'PLAYER' } } },
+            status: 'ACTIVE',
+            team: teamFilter,
           },
+          select: {
+            id: true,
+            team: {
+              select: {
+                id: true,
+                name: true,
+                sport: true,
+                category: true,
+              },
+            },
+            jerseyNumber: true,
+            position: true,
+            joinedAt: true,
+          },
+          orderBy: { joinedAt: 'desc' as const },
         },
-        orderBy: { joinedAt: 'desc' },
       },
-    },
-    orderBy: [{ lastName: 'asc' }, { name: 'asc' }],
-  });
+      orderBy: [{ lastName: 'asc' }, { name: 'asc' }],
+    }),
+    this.prisma.user.count({ where }),
+  ])
 
-    return players.map((player) => ({
+  // 4. Mapear al formato que espera el frontend
+  return {
+    players: players.map((player) => ({
       id: player.id,
       username: player.username,
       name: player.name,
       lastName: player.lastName,
       avatar: player.avatar,
-       profilePhoto: player.profilePhoto,
-      bio: player.bio,
+      profilePhoto: player.profilePhoto,
       isGhost: player.isGhost,
       memberships: player.memberships.map((m) => ({
         id: m.id,
@@ -1198,8 +1226,14 @@ async findClubPlayers(userId: string, clubId: string) {
         position: m.position,
         joinedAt: m.joinedAt,
       })),
-    }));
+    })),
+    total,
+    page,
+    limit,
   }
+}
+
+
 
   async getRemindersConfig(viewerId: string, clubId: string) {
     const isMember = await isActiveClubMember(
