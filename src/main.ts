@@ -1,6 +1,7 @@
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import * as express from 'express';
+import compression from 'compression'; // 👈 CORREGIDO: Import por defecto
 import { ValidationPipe } from '@nestjs/common';
 
 async function bootstrap() {
@@ -23,6 +24,19 @@ async function bootstrap() {
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization'],
   });
+
+  // 👇 Compresión gzip
+  app.use(
+    compression({
+      threshold: 1024, // Solo comprime si la respuesta es mayor a 1KB
+      level: 6,        // Nivel de compresión
+      filter: (req, res) => {
+        if (req.headers['x-no-compression']) return false;
+        if (res.getHeader('Content-Type') === 'text/event-stream') return false;
+        return compression.filter(req, res);
+      },
+    }),
+  );
 
   // Aumentar límite del body para imágenes base64
   app.use(express.json({ limit: '50mb' }));
