@@ -568,6 +568,7 @@ model Match {
 
   gamePlan String?
   lineup   Json?
+  rotations Json?
 
   season String?
 
