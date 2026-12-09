@@ -140,7 +140,20 @@ export class StatSessionsService {
     const sessions = await this.prisma.statSession.findMany({
       where,
       orderBy: [{ statDate: 'desc' }, { createdAt: 'desc' }],
-      include: {
+      select: {
+        id: true,
+        teamId: true,
+        matchId: true,
+        type: true,
+        label: true,
+        statDate: true,
+        opponent: true,
+        location: true,
+        teamScore: true,
+        opponentScore: true,
+        includeInTeamStats: true,
+        closedAt: true,
+        createdAt: true,
         match: {
           select: {
             id: true,
@@ -289,6 +302,7 @@ export class StatSessionsService {
         label: dto.label,
         statDate: new Date(dto.statDate),
         opponent: dto.opponent ?? null,
+        location: dto.location ?? 'HOME',
         opponentTeamName: dto.opponent ?? null,
         opponentPlayerCount: dto.opponentPlayerCount ?? null,
         teamScore: dto.teamScore ?? null,
@@ -944,6 +958,7 @@ const metrics = await this.prisma.customMetric.findMany({
     label: string
     statDate: Date
     opponent: string | null
+    location?: string | null
     teamScore: number | null
     opponentScore: number | null
     createdAt: Date
@@ -969,6 +984,7 @@ const metrics = await this.prisma.customMetric.findMany({
       label: s.label,
       statDate: s.statDate.toISOString(),
       opponent: s.opponent,
+      location: s.location ?? s.match?.location ?? null,
       teamScore: s.match?.teamScore ?? s.teamScore,
       opponentScore: s.match?.opponentScore ?? s.opponentScore,
       playerCount: s._count.playerStats,

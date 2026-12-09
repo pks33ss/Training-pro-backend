@@ -3,6 +3,7 @@
 import {
   IsEnum,
   IsInt,
+  IsIn,
   IsISO8601,
   IsOptional,
   IsString,
@@ -62,4 +63,8 @@ export class CreateStatSessionDto {
   @IsInt()
   @Min(0)
   opponentScore?: number
+
+    @IsOptional()
+  @IsIn(['HOME', 'AWAY'])
+  location?: 'HOME' | 'AWAY';
 }

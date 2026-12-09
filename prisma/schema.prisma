@@ -1283,6 +1283,8 @@ model StatSession {
   label    String
   statDate DateTime
 
+  location            MatchLocation @default(HOME)
+
   opponent            String?
   opponentTeamName    String?
   opponentPlayerCount Int?

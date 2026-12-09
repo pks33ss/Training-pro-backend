@@ -862,6 +862,15 @@ export class LiveEventsService {
       else ourAgg.set(ev.playerId!, agg)
     }
 
+    // Calcular marcador global sumando puntos de los eventos
+    let teamScore = 0
+    let opponentScore = 0
+    for (const ev of events) {
+      const pts = POINT_VALUES[ev.type] ?? 0
+      if (ev.isOpponent) opponentScore += pts
+      else teamScore += pts
+    }
+
     const ourPlayers = await this.prisma.matchPlayerStats.findMany({
       where: { statSessionId: sessionId },
       select: { id: true, userId: true },
@@ -949,7 +958,11 @@ export class LiveEventsService {
 
       await tx.statSession.update({
         where: { id: sessionId },
-        data: { closedAt: new Date() },
+        data: {
+          closedAt: new Date(),
+          teamScore,
+          opponentScore,
+        },
       })
     })
 
