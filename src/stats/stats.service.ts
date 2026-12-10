@@ -59,6 +59,8 @@ export class TeamStatsService {
 
     const range = await this.resolveDateRange(teamId, query)
 
+
+
 const visibleTeamKeys = buildVisibleKeys(
   mainTeam.sport,
   'TEAM',
@@ -78,10 +80,11 @@ const visibleTeamKeys = buildVisibleKeys(
 
     if (mainTeam.sport === 'PADEL') {
       const matches = await this.fetchPadelMatches(teamIds, range, query)
+      const limitedMatches = matches.slice(-100) 
       return this.buildPadelResponse(
         teams,
         query,
-        matches,
+        limitedMatches,
         visibleTeamKeys,
         availableTrendMetrics,
       )
@@ -89,10 +92,11 @@ const visibleTeamKeys = buildVisibleKeys(
 
     if (mainTeam.sport === 'BASKETBALL') {
       const matches = await this.fetchBasketballMatches(teamIds, range, query)
+      const limitedMatches = matches.slice(-100) // 👈 AÑADE EL LÍMITE AQUÍ
       const payload = this.basketballStats.buildTeamStats(
         teams.map((t) => ({ id: t.id, name: t.name, sport: t.sport })),
         query,
-        matches as any,
+        limitedMatches as any,
       )
 
       const requestedMetric = query.trendMetric ?? null
@@ -315,11 +319,12 @@ const visiblePlayerKeys = buildVisibleKeys(
         playerUserId,
         query,
       )
+      const limitedMatches = matches.slice(-100)
       return this.buildBasketballPlayerResponse(
         teams,
         player,
         query,
-        matches,
+        limitedMatches,
         playerUserId,
         visiblePlayerKeys,
         availableTrendMetrics,

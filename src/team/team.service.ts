@@ -207,7 +207,7 @@ export class TeamService {
     clubId: string,
     orderBy?: { name: 'asc' | 'desc' },
   ) {
-    console.log('findTeamsForViewer', { userId, clubId })
+
     const viewerSport = await getViewerLicenseSport(this.prisma, userId)
     const sportFilter = viewerSport ? { sport: viewerSport } : {}
 

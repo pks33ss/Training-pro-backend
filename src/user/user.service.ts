@@ -734,44 +734,8 @@ async getMe(userId: string) {
         },
         orderBy: [{ status: 'asc' }, { joinedAt: 'desc' }],
       },
-      tutorRelationships: {
-        where: { status: { in: ['ACTIVE', 'PENDING'] } },
-        select: {
-          id: true,
-          status: true,
-          relationship: true,
-          canPickUp: true,
-          isEmergencyContact: true,
-          playerUser: {
-            select: {
-              id: true,
-              name: true,
-              lastName: true,
-              username: true,
-              avatar: true,
-            },
-          },
-        },
-      },
-      playerRelationships: {
-        where: { status: { in: ['ACTIVE', 'PENDING'] } },
-        select: {
-          id: true,
-          status: true,
-          relationship: true,
-          canPickUp: true,
-          isEmergencyContact: true,
-          tutorUser: {
-            select: {
-              id: true,
-              name: true,
-              lastName: true,
-              username: true,
-              avatar: true,
-            },
-          },
-        },
-      },
+
+
     },
   })
 
@@ -1826,6 +1790,61 @@ async getMe(userId: string) {
       },
     })
   }
+
+async getMyRelations(userId: string) {
+  const user = await this.prisma.user.findUnique({
+    where: { id: userId },
+    select: {
+      tutorRelationships: {
+        where: { status: { in: ['ACTIVE', 'PENDING'] } },
+        select: {
+          id: true,
+          status: true,
+          relationship: true,
+          canPickUp: true,
+          isEmergencyContact: true,
+          playerUser: {
+            select: {
+              id: true,
+              name: true,
+              lastName: true,
+              username: true,
+              avatar: true,
+            },
+          },
+        },
+      },
+      playerRelationships: {
+        where: { status: { in: ['ACTIVE', 'PENDING'] } },
+        select: {
+          id: true,
+          status: true,
+          relationship: true,
+          canPickUp: true,
+          isEmergencyContact: true,
+          tutorUser: {
+            select: {
+              id: true,
+              name: true,
+              lastName: true,
+              username: true,
+              avatar: true,
+            },
+          },
+        },
+      },
+    },
+  })
+
+  if (!user) throw new NotFoundException('Usuario no encontrado')
+
+  return {
+    tutors: user.tutorRelationships,
+    players: user.playerRelationships,
+  }
+}
+
+
 
   async updatePreferences(
     userId: string,

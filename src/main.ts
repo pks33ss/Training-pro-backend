@@ -3,6 +3,8 @@ import { AppModule } from './app.module';
 import * as express from 'express';
 import compression from 'compression'; // 👈 CORREGIDO: Import por defecto
 import { ValidationPipe } from '@nestjs/common';
+import { warmupPrismaPool, startPrismaKeepalive } from './prisma/prisma-warmup'
+import { PrismaService } from './prisma/prisma.service'
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
@@ -53,7 +55,23 @@ async function bootstrap() {
   const port = process.env.PORT || 3000;
   await app.listen(port, '0.0.0.0');
 
+    const prisma = app.get(PrismaService)
+  await warmupPrismaPool(prisma)
+  startPrismaKeepalive(prisma)
+
   console.log(`🚀 Application is running on port ${port}`);
+
+setInterval(() => {
+  const used = process.memoryUsage()
+  console.log('🧠 Memoria:', {
+    rss: Math.round(used.rss / 1024 / 1024) + ' MB',
+    heapTotal: Math.round(used.heapTotal / 1024 / 1024) + ' MB',
+    heapUsed: Math.round(used.heapUsed / 1024 / 1024) + ' MB',
+  })
+}, 60000)
+
+
+
 }
 
 bootstrap();

@@ -25,23 +25,24 @@ export class PermissionsController {
   async me(@Request() req, @Param('clubId') clubId: string) {
     const userId = req.user.id
 
-    // 1. Flags
-    const isSuperAdmin = await this.permissionsService.isSuperAdmin(
-      this.prisma,
-      userId,
-    )
-    const isClubAdmin = await this.permissionsService.isClubAdmin(
-      this.prisma,
-      userId,
-      clubId,
-    )
-
-    // 2. Roles de club
-    const clubRoleNames = await this.permissionsService.getClubRoleNames(
-      this.prisma,
-      userId,
-      clubId,
-    )
+    // 1 + 2 + 7. Consultas independientes → en paralelo (1 round-trip batch)
+    const [isSuperAdmin, isClubAdmin, clubRoleNames, cm] = await Promise.all([
+      this.permissionsService.isSuperAdmin(this.prisma, userId),
+      this.permissionsService.isClubAdmin(this.prisma, userId, clubId),
+      this.permissionsService.getClubRoleNames(this.prisma, userId, clubId),
+      this.prisma.clubMember.findUnique({
+        where: { userId_clubId: { userId, clubId } },
+        select: {
+          clubMemberRoles: {
+            where: { scope: 'TEAMS' },
+            select: {
+              roleRef: { select: { name: true } },
+              teamScopes: { select: { teamId: true } },
+            },
+          },
+        },
+      }),
+    ])
 
     // 3. Roles aplicables a nivel club (teamId = null)
     const rolesAtClubLevel = await this.permissionsService.getApplicableRoles(
@@ -101,20 +102,9 @@ export class PermissionsController {
       }
     }
 
-    // 7. Roles de equipo (por equipo)
+    // 7. Roles de equipo (cm ya viene del batch inicial)
     const teamRoles: Record<string, string[]> = {}
-    const cm = await this.prisma.clubMember.findUnique({
-      where: { userId_clubId: { userId, clubId } },
-      select: {
-        clubMemberRoles: {
-          where: { scope: 'TEAMS' },
-          select: {
-            roleRef: { select: { name: true } },
-            teamScopes: { select: { teamId: true } },
-          },
-        },
-      },
-    })
+    
     if (cm) {
       for (const cmr of cm.clubMemberRoles) {
         for (const ts of cmr.teamScopes) {

@@ -315,4 +315,9 @@ export class UserController {
 
     return this.userService.resetPassword(id, newPassword)
   }
+
+  @Get('me/relations')
+async getMyRelations(@Request() req) {
+  return this.userService.getMyRelations(req.user.id)
+}
 }
