@@ -3,6 +3,7 @@ import {
   IsString,
   IsISO8601,
   IsEnum,
+  IsArray,
   MaxLength,
 } from 'class-validator'
 import { InjuryStatus } from '@prisma/client'
@@ -47,8 +48,9 @@ export class CreateInjuryDto {
   @MaxLength(120)
   doctor?: string
 
-  @IsOptional()
-  @IsString()
-  @MaxLength(1000)
-  notes?: string
+@IsOptional()
+@IsArray()
+@IsString({ each: true })
+@MaxLength(1500, { each: true })
+notes?: string[]
 }

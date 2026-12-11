@@ -981,7 +981,7 @@ model Injury {
   actualReturn   DateTime?
   treatment      String?
   doctor         String?
-  notes          String?
+  notes          String[] 
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

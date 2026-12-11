@@ -1637,7 +1637,11 @@ async getMe(userId: string) {
         actualReturn: data.actualReturn ? new Date(data.actualReturn) : null,
         treatment: data.treatment ? data.treatment.trim() || null : null,
         doctor: data.doctor ? data.doctor.trim() || null : null,
-        notes: data.notes ? data.notes.trim() || null : null,
+        notes: data.notes
+  ? data.notes
+      .map((n: string) => n.trim())
+      .filter((n: string) => n.length > 0)
+  : undefined,
       },
     })
   }
@@ -1681,8 +1685,13 @@ async getMe(userId: string) {
         : null
     if (data.doctor !== undefined)
       updateData.doctor = data.doctor ? data.doctor.trim() || null : null
-    if (data.notes !== undefined)
-      updateData.notes = data.notes ? data.notes.trim() || null : null
+    if (data.notes !== undefined) {
+      updateData.notes = data.notes
+        ? data.notes
+            .map((n: string) => n.trim())
+            .filter((n: string) => n.length > 0)
+        : undefined
+    }
 
     return this.prisma.injury.update({
       where: { id: injuryId },
