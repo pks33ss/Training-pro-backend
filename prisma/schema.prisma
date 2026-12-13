@@ -25,6 +25,8 @@ model User {
   /// Deporte restringido cuando licenseType = BETA.
   /// null → sin restricción (o aún no asignado).
   licenseSport Sport?
+    /// Fecha de fin de la licencia TRIAL. null = sin caducidad.
+  licenseExpiresAt DateTime?
   createdAt    DateTime    @default(now())
   updatedAt    DateTime    @updatedAt
   username     String?     @unique
@@ -449,6 +451,7 @@ enum GlobalRole {
 /// - FREE / BASIC / PRO / ENTERPRISE: niveles comerciales (futuro).
 enum LicenseType {
   BETA
+  TRIAL
   FREE
   BASIC
   PRO

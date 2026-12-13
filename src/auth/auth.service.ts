@@ -10,6 +10,14 @@ import { generateUniqueUsername } from '../user/utils/generate-username';
 import { ensureClubMemberForTeam } from '../club/utils/ensure-club-member';
 import { OAuth2Client } from 'google-auth-library';
 
+const TRIAL_MONTHS = 6
+function trialExpiresAt(): Date {
+  const d = new Date()
+  d.setMonth(d.getMonth() + TRIAL_MONTHS)
+  return d
+}
+
+
 @Injectable()
 export class AuthService {
   constructor(
@@ -78,6 +86,8 @@ export class AuthService {
           lastName: registerDto.lastName || ghost.lastName,
           isGhost: false,
           username: finalUsername,
+              licenseType: 'TRIAL',
+    licenseExpiresAt: trialExpiresAt(),
         },
       });
     } else {
@@ -104,6 +114,8 @@ export class AuthService {
             lastName: registerDto.lastName || existingUser.lastName,
             isGhost: false,
             username: finalUsername,
+                licenseType: 'TRIAL',
+    licenseExpiresAt: trialExpiresAt(),
           },
         });
       } else if (existingUser) {
@@ -123,6 +135,8 @@ export class AuthService {
             lastName: registerDto.lastName,
             isGhost: false,
             username,
+            licenseType: 'TRIAL',
+            licenseExpiresAt: trialExpiresAt(),
           },
         });
       }
@@ -398,6 +412,8 @@ export class AuthService {
             avatar: user.avatar ?? googleAvatar,
             isGhost: false,
             username: finalUsername,
+                licenseType: 'TRIAL',
+    licenseExpiresAt: trialExpiresAt(),
           },
         });
       } else if (!user.avatar && googleAvatar) {
@@ -423,6 +439,8 @@ export class AuthService {
           username,
           isGhost: false,
           role: 'USER',
+              licenseType: 'TRIAL',
+    licenseExpiresAt: trialExpiresAt(),
         },
       });
 

@@ -74,6 +74,7 @@ export class UserService {
         role: true,
         licenseType: true,
         licenseSport: true,
+        licenseExpiresAt: true,
         createdAt: true,
         isGhost: true,
         clubs: {
@@ -304,6 +305,7 @@ export class UserService {
     licenseType: LicenseType,
     licenseSport: Sport | null | undefined,
     actorId: string,
+    licenseExpiresAt?: string | null,
   ) {
     if (!(await isSuperAdmin(this.prisma, actorId))) {
       throw new ForbiddenException(
@@ -313,7 +315,7 @@ export class UserService {
 
     const target = await this.prisma.user.findUnique({
       where: { id: targetUserId },
-      select: { id: true, deletedAt: true },
+      select: { id: true, deletedAt: true, licenseExpiresAt: true },
     })
     if (!target) {
       throw new NotFoundException('Usuario no encontrado')
@@ -324,11 +326,27 @@ export class UserService {
       )
     }
 
+    // Fecha de caducidad: solo tiene sentido en TRIAL
+    let expires: Date | null
+    if (licenseType !== 'TRIAL') {
+      expires = null
+    } else if (licenseExpiresAt !== undefined) {
+      expires = licenseExpiresAt ? new Date(licenseExpiresAt) : null
+    } else {
+      // Al pasar a TRIAL sin fecha explícita: 6 meses desde hoy
+      expires = target.licenseExpiresAt ?? (() => {
+        const d = new Date()
+        d.setMonth(d.getMonth() + 6)
+        return d
+      })()
+    }
+
     return this.prisma.user.update({
       where: { id: targetUserId },
       data: {
         licenseType,
         ...(licenseSport !== undefined && { licenseSport }),
+        licenseExpiresAt: expires,
       },
       select: {
         id: true,
@@ -339,6 +357,7 @@ export class UserService {
         role: true,
         licenseType: true,
         licenseSport: true,
+        licenseExpiresAt: true,
       },
     })
   }
@@ -686,6 +705,7 @@ async getMe(userId: string) {
       role: true,
       licenseType: true,
       licenseSport: true,
+      licenseExpiresAt: true,
       isGhost: true,
       createdAt: true,
       emailNotificationsEnabled: true,

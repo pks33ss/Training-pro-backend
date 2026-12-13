@@ -252,6 +252,7 @@ export class UserController {
       dto.licenseType,
       dto.licenseSport,
       req.user.id,
+      dto.licenseExpiresAt, 
     )
   }
 

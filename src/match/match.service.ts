@@ -1492,38 +1492,36 @@ export class MatchService {
   // CAMBIAR ESTADO DEL PARTIDO (cerrar/reabrir)
   // ============================================
 
-  async updateStatus(
-    userId: string,
-    matchId: string,
-    status:
-      | 'SCHEDULED'
-      | 'IN_PROGRESS'
-      | 'FINISHED'
-      | 'CANCELLED'
-      | 'POSTPONED',
-  ) {
-    const match = await this.prisma.match.findUnique({
-      where: { id: matchId },
-      select: { id: true, teamId: true, status: true },
+async updateStatus(
+  userId: string,
+  matchId: string,
+  status: 'SCHEDULED' | 'IN_PROGRESS' | 'FINISHED' | 'CANCELLED' | 'POSTPONED',
+) {
+  const match = await this.prisma.match.findUnique({
+    where: { id: matchId },
+    select: { id: true, teamId: true, status: true },
+  })
+  if (!match) throw new NotFoundException('Partido no encontrado')
+  await getTeamForViewer(this.prisma, userId, match.teamId)
+  const wasFinished = match.status === 'FINISHED'
+  const willBeFinished = status === 'FINISHED'
+  
+  // Actualizar status inmediatamente (rápido)
+  await this.prisma.match.update({
+    where: { id: matchId },
+    data: { status },
+  })
+  
+  // Recalcular globales del rival en background (no bloquea la respuesta)
+  if (wasFinished !== willBeFinished) {
+    // Fire-and-forget: no esperamos a que termine
+    this.recomputeTeamOpponentStats(match.teamId).catch((err) => {
+      console.error('Error recalculando stats de rivales:', err)
     })
-    if (!match) throw new NotFoundException('Partido no encontrado')
-    await getTeamForViewer(this.prisma, userId, match.teamId)
-
-    const wasFinished = match.status === 'FINISHED'
-    const willBeFinished = status === 'FINISHED'
-
-    await this.prisma.match.update({
-      where: { id: matchId },
-      data: { status },
-    })
-
-    // Recalcular globales del rival si el partido entra o sale del cómputo
-    if (wasFinished !== willBeFinished) {
-      await this.recomputeTeamOpponentStats(match.teamId)
-    }
-
-    return { ok: true, status }
   }
+  
+  return { ok: true, status }
+}
 
   // Alias por compatibilidad con llamadas antiguas a POST /close
   async closeMatch(userId: string, matchId: string) {

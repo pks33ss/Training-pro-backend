@@ -1,10 +1,15 @@
 import { Injectable, CanActivate, ExecutionContext, UnauthorizedException, ForbiddenException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Request } from 'express';
+import { PrismaService } from '../prisma/prisma.service'
 
 @Injectable()
 export class AuthGuard implements CanActivate {
-  constructor(private jwtService: JwtService) {}
+
+  constructor(
+  private jwtService: JwtService,
+  private prisma: PrismaService,
+) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest();
@@ -62,7 +67,32 @@ export class AuthGuard implements CanActivate {
       throw new UnauthorizedException('Token inválido');
     }
     
-    return true;
+    // 🛡️ 5. Licencia TRIAL caducada → bloquea todo salvo lo esencial
+    const url = request.url.split('?')[0]
+    const essential =
+      url.startsWith('/auth/') ||
+      url.startsWith('/users/me') ||
+      url.startsWith('/health')
+
+    if (!essential && request.user.role !== 'SUPER_ADMIN') {
+      const lic = await this.prisma.user.findUnique({
+        where: { id: request.user.id },
+        select: { licenseType: true, licenseExpiresAt: true },
+      })
+      if (
+        lic?.licenseType === 'TRIAL' &&
+        lic.licenseExpiresAt &&
+        lic.licenseExpiresAt.getTime() < Date.now()
+      ) {
+        throw new ForbiddenException({
+          code: 'TRIAL_EXPIRED',
+          message:
+            'Tu periodo de pruebas ha terminado. Contrata un plan para seguir usando JoinSport.',
+        })
+      }
+    }
+
+    return true
   }
 
   private extractTokenFromHeader(request: Request): string | undefined {
