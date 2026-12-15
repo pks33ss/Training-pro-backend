@@ -99,4 +99,30 @@ export class RivalController {
   updateStats(@Request() req, @Param('playerId') playerId: string, @Body() body: any) {
     return this.rivalService.updatePlayerStats(req.user.id, playerId, body ?? {})
   }
+
+    @Get('team/:teamId/rosters')
+  getRosters(@Request() req, @Param('teamId') teamId: string) {
+    return this.rivalService.getRosters(req.user.id, teamId)
+  }
+
+  @Post('team/:teamId/rosters')
+  saveRoster(@Request() req, @Param('teamId') teamId: string, @Body() body: any) {
+    return this.rivalService.saveRoster(
+      req.user.id,
+      teamId,
+      body?.opponentName,
+      body?.side ?? 'RIVAL',
+      body?.players ?? [],
+    )
+  }
+
+  @Delete('team/:teamId/rosters')
+  deleteRoster(@Request() req, @Param('teamId') teamId: string, @Query() query: any) {
+    return this.rivalService.deleteRoster(
+      req.user.id,
+      teamId,
+      query?.opponentName,
+      query?.side ?? 'RIVAL',
+    )
+  }
 }

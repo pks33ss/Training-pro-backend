@@ -151,6 +151,79 @@ export class RivalService {
 
   // ── Sesiones ────────────────────────────────────────────────
 
+  async getRosters(userId: string, teamId: string) {
+    await this.verifyTeamAccess(userId, teamId)
+    const rosters = await this.prisma.rivalRoster.findMany({
+      where: { teamId },
+      orderBy: [{ opponentName: 'asc' }, { side: 'asc' }, { number: 'asc' }],
+    })
+
+    // Agrupar por (opponentName, side)
+    const grouped = new Map<string, any>()
+    for (const r of rosters) {
+      const key = `${r.opponentName}||${r.side}`
+      if (!grouped.has(key)) {
+        grouped.set(key, {
+          opponentName: r.opponentName,
+          side: r.side,
+          players: [],
+        })
+      }
+      grouped.get(key).players.push({
+        number: r.number,
+        name: r.name,
+        position: r.position,
+      })
+    }
+
+    return Array.from(grouped.values()).sort((a, b) => a.opponentName.localeCompare(b.opponentName))
+  }
+
+  async saveRoster(
+    userId: string,
+    teamId: string,
+    opponentName: string,
+    side: string,
+    players: { number: number; name?: string; position?: string }[],
+  ) {
+    await this.verifyTeamAccess(userId, teamId)
+
+    const name = opponentName.trim()
+    if (!name) throw new BadRequestException('El nombre del rival es obligatorio')
+
+    const validSide = side === 'VERSUS' ? 'VERSUS' : 'RIVAL'
+
+    // Borrar jugadores existentes de este rival/bando
+    await this.prisma.rivalRoster.deleteMany({
+      where: { teamId, opponentName: name, side: validSide },
+    })
+
+    // Crear nuevos
+    if (players.length > 0) {
+      await this.prisma.rivalRoster.createMany({
+        data: players.map((p) => ({
+          teamId,
+          opponentName: name,
+          side: validSide,
+          number: p.number,
+          name: p.name?.trim() || null,
+          position: p.position?.trim() || null,
+        })),
+      })
+    }
+
+    return { opponentName: name, side: validSide, players }
+  }
+
+  async deleteRoster(userId: string, teamId: string, opponentName: string, side: string) {
+    await this.verifyTeamAccess(userId, teamId)
+    const validSide = side === 'VERSUS' ? 'VERSUS' : 'RIVAL'
+    await this.prisma.rivalRoster.deleteMany({
+      where: { teamId, opponentName, side: validSide },
+    })
+    return { deleted: true }
+  }
+
   async clearSessionPlayers(userId: string, sessionId: string) {
     const base = await this.sessionOrFail(sessionId)
     await this.verifyTeamAccess(userId, base.teamId)
@@ -308,13 +381,22 @@ export class RivalService {
   /** Rivales ya usados (como rival o como contrincante) + su última plantilla. */
   async getKnownRivals(userId: string, teamId: string) {
     await this.verifyTeamAccess(userId, teamId)
-    const sessions = await this.prisma.rivalSession.findMany({
-      where: { teamId },
-      include: this.playersInclude,
-      orderBy: { date: 'desc' },
-    })
+
+    const [sessions, rosters] = await Promise.all([
+      this.prisma.rivalSession.findMany({
+        where: { teamId },
+        include: this.playersInclude,
+        orderBy: { date: 'desc' },
+      }),
+      this.prisma.rivalRoster.findMany({
+        where: { teamId },
+        orderBy: [{ opponentName: 'asc' }, { side: 'asc' }, { number: 'asc' }],
+      }),
+    ])
 
     const map = new Map<string, any>()
+
+    // Primero cargar desde sesiones existentes
     const feed = (name: string, session: any, side: Side) => {
       const key = name.trim()
       if (!key) return
@@ -342,6 +424,29 @@ export class RivalService {
     for (const s of sessions) {
       feed(s.opponentName, s, 'RIVAL')
       if (s.versusName) feed(s.versusName, s, 'VERSUS')
+    }
+
+    // Luego sobrescribir con plantillas guardadas (si existen)
+    for (const r of rosters) {
+      const key = r.opponentName.trim()
+      if (!key) continue
+      if (!map.has(key)) {
+        map.set(key, {
+          name: key,
+          categories: [],
+          lastDate: new Date().toISOString(),
+          roster: [],
+        })
+      }
+      const entry = map.get(key)
+      const roster = (r.side === 'RIVAL' ? entry.roster : [])
+      if (r.side === 'RIVAL') {
+        entry.roster = [{ number: r.number, name: r.name ?? '' }]
+      } else {
+        // Si es VERSUS, lo añadimos como roster separado
+        if (!entry.rosterVersus) entry.rosterVersus = []
+        entry.rosterVersus.push({ number: r.number, name: r.name ?? '' })
+      }
     }
 
     return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name))
@@ -467,8 +572,8 @@ export class RivalService {
     const versusNames = arr(filters?.versusNames)
     const categories = arr(filters?.categories)
     const playerKeys = arr(filters?.playerKeys)
-    const catSet = categories ? new Set(categories.map(norm)) : null
 
+    // Si algún filtro está vacío explícitamente ([]), no hay resultados
     if (
       [rivalNames, versusNames, categories, playerKeys].some(
         (a) => a !== null && a.length === 0,
@@ -477,6 +582,11 @@ export class RivalService {
       return []
     }
 
+    const rivalNamesSet = rivalNames ? new Set(rivalNames) : null
+    const versusNamesSet = versusNames ? new Set(versusNames) : null
+    const categoriesSet = categories ? new Set(categories) : null
+    const playerKeysSet = playerKeys ? new Set(playerKeys) : null
+
     const sessions = await this.prisma.rivalSession.findMany({
       where: { teamId },
       include: this.playersInclude,
@@ -484,23 +594,40 @@ export class RivalService {
     })
 
     const grouped = new Map<string, any>()
+
     for (const s of sessions) {
-      if (rivalNames && !rivalNames.includes(s.opponentName)) continue
-      if (versusNames && !versusNames.includes(s.versusName ?? '')) continue
-            if (catSet && !catSet.has(norm(s.category ?? ''))) continue
+      // Filtro de categoría
+      if (categoriesSet && !categoriesSet.has(s.category ?? '')) continue
+
+      // Si hay filtro de equipos, la sesión debe tener al menos uno de esos equipos
+      // como opponentName o versusName
+      if (rivalNamesSet) {
+        const hasOpponent = rivalNamesSet.has(s.opponentName)
+        const hasVersus = s.versusName ? rivalNamesSet.has(s.versusName) : false
+        if (!hasOpponent && !hasVersus) continue
+      }
 
       for (const p of s.players ?? []) {
-        // Solo jugadores del bando RIVAL
-        if (p.side !== 'RIVAL') continue
-        const pKey = `${p.number}||${p.name ?? ''}`
-        if (playerKeys && !playerKeys.includes(pKey)) continue
+        // Determinar el equipo de este jugador en esta sesión
+        const playerTeamName = p.side === 'RIVAL' ? s.opponentName : (s.versusName ?? '')
+        const opponentTeamName = p.side === 'RIVAL' ? (s.versusName ?? '') : s.opponentName
 
-        const key = `${s.opponentName}||${p.side}||${pKey}`
+        // Si hay filtro de equipos, el jugador debe pertenecer a uno de esos equipos
+        if (rivalNamesSet && !rivalNamesSet.has(playerTeamName)) continue
+
+        // Si hay filtro de contrincantes, el oponente debe estar en versusNames
+        if (versusNamesSet && !opponentTeamName) continue
+        if (versusNamesSet && !versusNamesSet.has(opponentTeamName)) continue
+
+        // Filtro de jugador
+        const pKey = `${p.number}||${p.name ?? ''}`
+        if (playerKeysSet && !playerKeysSet.has(pKey)) continue
+
+        // Agrupar por (equipo, jugador)
+        const key = `${playerTeamName}||${p.number}||${p.name ?? ''}`
         if (!grouped.has(key)) {
           grouped.set(key, {
-            rivalName: s.opponentName,
-            category: s.category,
-            side: p.side,
+            teamName: playerTeamName,
             number: p.number,
             name: p.name,
             games: 0,
@@ -512,7 +639,7 @@ export class RivalService {
         const st = p.stats
         if (!st) continue
         agg.games += 1
-        agg.matches.push(s.versusName ?? '—')
+        if (opponentTeamName) agg.matches.push(opponentTeamName)
         for (const k of Object.keys(agg.stats)) {
           agg.stats[k] += (st as any)[k] ?? 0
         }
@@ -521,11 +648,6 @@ export class RivalService {
 
     return Array.from(grouped.values())
       .filter((r) => r.games > 0)
-      .sort(
-        (a, b) =>
-          a.rivalName.localeCompare(b.rivalName) ||
-          a.side.localeCompare(b.side) ||
-          a.number - b.number,
-      )
+      .sort((a, b) => a.teamName.localeCompare(b.teamName) || a.number - b.number)
   }
 }

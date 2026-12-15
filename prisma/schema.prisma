@@ -1229,6 +1229,21 @@ model RivalPlayer {
   @@index([sessionId, side])
 }
 
+model RivalRoster {
+  id           String   @id @default(cuid())
+  teamId       String
+  opponentName String
+  side         String   @default("RIVAL")
+  number       Int
+  name         String?
+  position     String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@unique([teamId, opponentName, side, number])
+  @@index([teamId, opponentName])
+}
+
 model RivalPlayerStats {
   id                     String       @id @default(cuid())
   rivalPlayerId          String       @unique
