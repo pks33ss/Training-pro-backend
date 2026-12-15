@@ -151,6 +151,13 @@ export class RivalService {
 
   // ── Sesiones ────────────────────────────────────────────────
 
+  async clearSessionPlayers(userId: string, sessionId: string) {
+    const base = await this.sessionOrFail(sessionId)
+    await this.verifyTeamAccess(userId, base.teamId)
+    await this.prisma.rivalPlayer.deleteMany({ where: { sessionId } })
+    return { deleted: true, sessionId }
+  }
+  
   async getSessions(userId: string, teamId: string) {
     await this.verifyTeamAccess(userId, teamId)
     return this.prisma.rivalSession.findMany({
@@ -483,6 +490,8 @@ export class RivalService {
             if (catSet && !catSet.has(norm(s.category ?? ''))) continue
 
       for (const p of s.players ?? []) {
+        // Solo jugadores del bando RIVAL
+        if (p.side !== 'RIVAL') continue
         const pKey = `${p.number}||${p.name ?? ''}`
         if (playerKeys && !playerKeys.includes(pKey)) continue
 

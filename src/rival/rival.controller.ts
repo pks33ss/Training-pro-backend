@@ -80,6 +80,11 @@ export class RivalController {
     )
   }
 
+    @Delete('sessions/:id/players')
+  clearSessionPlayers(@Request() req, @Param('id') id: string) {
+    return this.rivalService.clearSessionPlayers(req.user.id, id)
+  }
+
   @Post('sessions/:id/import')
   importRows(@Request() req, @Param('id') id: string, @Body() body: any) {
     return this.rivalService.importRows(req.user.id, id, body?.rows ?? [])
