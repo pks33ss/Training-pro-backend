@@ -34,6 +34,7 @@ import { StatSessionsModule } from './stat-sessions/stat-sessions.module'
 import { LiveEventsModule } from './live-events/live-events.module'
 import { MatchImportModule } from './match-import/match-import.module'
 import { AnalyticsModule } from './analytics/analytics.module';
+import { RivalModule } from './rival/rival.module' 
 
 import { CustomMetricsModule } from './custom-metrics/custom-metrics.module'
 
@@ -71,6 +72,7 @@ import { LegalModule } from './legal/legal.module';
     MembershipsModule,
     TutorRelationshipsModule,
     StatsModule,
+    RivalModule,
 
     LibraryModule,
     PlaybookModule,

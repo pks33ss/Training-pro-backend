@@ -189,6 +189,7 @@ model Team {
   plays           Play[]
   statSessions    StatSession[]
   opponentPlayers TeamOpponentPlayer[]
+   rivalSessions   RivalSession[] 
 
   customMetrics CustomMetric[]
 }
@@ -1187,6 +1188,79 @@ model MatchExcludedPlayer {
   @@index([matchId])
   @@index([userId])
 }
+
+// ============================================
+// SCOUTING DE RIVALES
+// ============================================
+
+model RivalSession {
+  id           String         @id @default(cuid())
+  teamId       String
+  team         Team           @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  category     String?        // Ej: "Júnior", "Senior A"
+  date         DateTime
+  type         StatSessionType // COMPETITION, FRIENDLY, TRAINING, OTHER
+  opponentName String         // Nombre del equipo rival analizado
+  versusName   String?
+  players      RivalPlayer[]
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  @@index([teamId])
+  @@index([opponentName])
+  @@index([category])
+}
+
+model RivalPlayer {
+  id           String            @id @default(cuid())
+  sessionId    String
+  session      RivalSession      @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  /// 'RIVAL' = equipo analizado · 'VERSUS' = su contrincante en ese partido.
+  side         String            @default("RIVAL")
+  number       Int
+  name         String?
+  position     String?
+  stats        RivalPlayerStats?
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+
+  @@unique([sessionId, side, number])
+  @@index([sessionId])
+  @@index([sessionId, side])
+}
+
+model RivalPlayerStats {
+  id                     String       @id @default(cuid())
+  rivalPlayerId          String       @unique
+  rivalPlayer            RivalPlayer  @relation(fields: [rivalPlayerId], references: [id], onDelete: Cascade)
+  
+  // Mismas métricas que MatchPlayerStats / OpponentPlayerStats
+  minutes                Int?
+  seconds                Int?
+  points                 Int          @default(0)
+  rebounds               Int          @default(0)
+  reboundsOff            Int          @default(0)
+  reboundsDef            Int          @default(0)
+  assists                Int          @default(0)
+  steals                 Int          @default(0)
+  blocks                 Int          @default(0)
+  turnovers              Int          @default(0)
+  fouls                  Int          @default(0)
+  blocksAgainst          Int          @default(0)
+  foulsDrawn             Int          @default(0)
+  plusMinus              Int?         @default(0)
+  twoPointersMade        Int          @default(0)
+  twoPointersAttempted   Int          @default(0)
+  threePointersMade      Int          @default(0)
+  threePointersAttempted Int          @default(0)
+  freeThrowsMade         Int          @default(0)
+  freeThrowsAttempted    Int          @default(0)
+  
+  createdAt              DateTime     @default(now())
+  updatedAt              DateTime     @updatedAt
+}
+
+
 
 // ─────────────────────────────────────────────────────────────
 // STATS EN VIVO — fuente de verdad de los eventos del partido
