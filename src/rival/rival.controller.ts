@@ -125,4 +125,23 @@ export class RivalController {
       query?.side ?? 'RIVAL',
     )
   }
+
+  @Get('team/:teamId/mapping-templates')
+getMappingTemplates(@Request() req, @Param('teamId') teamId: string) {
+  return this.rivalService.getMappingTemplates(req.user.id, teamId)
+}
+
+@Post('team/:teamId/mapping-templates')
+saveMappingTemplate(@Request() req, @Param('teamId') teamId: string, @Body() dto: any) {
+  return this.rivalService.saveMappingTemplate(req.user.id, teamId, dto ?? {})
+}
+
+@Delete('team/:teamId/mapping-templates/:templateId')
+deleteMappingTemplate(
+  @Request() req,
+  @Param('teamId') teamId: string,
+  @Param('templateId') templateId: string,
+) {
+  return this.rivalService.deleteMappingTemplate(req.user.id, teamId, templateId)
+}
 }

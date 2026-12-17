@@ -650,4 +650,64 @@ export class RivalService {
       .filter((r) => r.games > 0)
       .sort((a, b) => a.teamName.localeCompare(b.teamName) || a.number - b.number)
   }
+
+  private sanitizeMappingConfig(dto: any) {
+  const geometry = dto?.geometry ?? {}
+  return {
+    mapping: Array.isArray(dto?.mapping)
+      ? dto.mapping.map((t: any) => String(t))
+      : [],
+    preset: String(dto?.preset ?? 'feb'),
+    delimiter: String(dto?.delimiter ?? '|'),
+    keepEmpty: !!dto?.keepEmpty,
+    skipHeaders: dto?.skipHeaders !== false,
+    firstColNumber: !!dto?.firstColNumber,
+    geometry: {
+      rowTolerance: Number(geometry?.rowTolerance ?? 0.55),
+      colGap: Number(geometry?.colGap ?? 0.9),
+      alignColumns: geometry?.alignColumns !== false,
+      alignTolerance: Number(geometry?.alignTolerance ?? 0.5),
+    },
+  }
+}
+
+async getMappingTemplates(userId: string, teamId: string) {
+  await this.verifyTeamAccess(userId, teamId)
+  return this.prisma.rivalMappingTemplate.findMany({
+    where: { teamId },
+    orderBy: [{ isDefault: 'desc' }, { name: 'asc' }],
+  })
+}
+
+async saveMappingTemplate(userId: string, teamId: string, dto: any) {
+  await this.verifyTeamAccess(userId, teamId)
+  const name = String(dto?.name ?? '').trim()
+  if (!name) throw new BadRequestException('El nombre de la plantilla es obligatorio')
+
+  const config = this.sanitizeMappingConfig(dto)
+  const isDefault = !!dto?.isDefault
+
+  if (isDefault) {
+    await this.prisma.rivalMappingTemplate.updateMany({
+      where: { teamId, isDefault: true },
+      data: { isDefault: false },
+    })
+  }
+
+  return this.prisma.rivalMappingTemplate.upsert({
+    where: { teamId_name: { teamId, name } },
+    update: { config, isDefault },
+    create: { teamId, name, config, isDefault },
+  })
+}
+
+async deleteMappingTemplate(userId: string, teamId: string, templateId: string) {
+  await this.verifyTeamAccess(userId, teamId)
+  const template = await this.prisma.rivalMappingTemplate.findFirst({
+    where: { id: templateId, teamId },
+  })
+  if (!template) throw new NotFoundException('Plantilla no encontrada')
+  await this.prisma.rivalMappingTemplate.delete({ where: { id: templateId } })
+  return { deleted: true, id: templateId }
+}
 }
